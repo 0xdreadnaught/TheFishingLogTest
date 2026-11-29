@@ -367,8 +367,8 @@ local function Build()
 
     -- Actions
     f.actRule = W:Divider(f, WIDTH - 24)
-    f.pole = SmallButton(f, FISHING_ICON, "Fishing gear", "Left-click: swap pole. Right-click: Fishing Outfit wardrobe.",
-        function(_, button) if button == "RightButton" then MF:OpenFishingOutfit() else MF:TogglePole() end end)
+    f.pole = SmallButton(f, FISHING_ICON, "Fishing gear", "Left-click: swap pole. Right-click: change into your fishing outfit, or back.",
+        function(_, button) if button == "RightButton" then MF:ToggleFishingOutfit() else MF:TogglePole() end end)
     f.journal = SmallButton(f, "Interface\\Icons\\INV_Misc_Book_09", "Angler's Journal", "Left-click: journal. Right-click: Fishing here.",
         function(_, button)
             if button == "RightButton" then MF:OpenFishingHere()

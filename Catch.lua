@@ -31,6 +31,7 @@ local castStartedWithQuest = false
 local castStartedWithVendor = false -- only a vendor open: anglers sell as they fish
 local castOpenKey                   -- the window open when this cast began, if any
 local sourceBlockedCast = false
+local spellBlockedCast      -- the cast a spell started during, while nothing else has blocked it
 local pendingLootSource = false -- READY can precede a reliable fishing-source flag
 local nonFishingWindow = false -- container loot must not invalidate a live bobber
 local sourceQuietUntil = -math.huge
@@ -65,8 +66,17 @@ end
 -- a trophy that silently doesn't count is the worst thing this file can do,
 -- and saying so with the reason is what turns it into a report we can fix.
 local missedAt = {}
+-- Items a loot window the game says isn't fishing loot just held (a crate, trunk or clam you
+-- opened, a corpse): itemID -> when. A fish out of one of those isn't a catch, and isn't a
+-- missed one either, so it goes in the trace without the warning.
+local otherLoot = {}
+local OTHER_LOOT_SECONDS = 10
 function MF:CatchMissed(itemID, link, reason)
     if not (self.FISH[itemID] or self.TROPHY[itemID]) then return end
+    if GetTime() - (otherLoot[itemID] or -math.huge) < OTHER_LOOT_SECONDS then
+        self:TraceCatch(("not a catch item=%d: it came from a non-fishing loot window"):format(itemID))
+        return
+    end
     self:TraceCatch(("MISSED item=%d: %s"):format(itemID, reason))
     if GetTime() - (missedAt[itemID] or -math.huge) < 30 then return end
     missedAt[itemID] = GetTime()
@@ -93,6 +103,7 @@ MF:On("TFL_INIT", function()
 end)
 
 local function InvalidateSource()
+    spellBlockedCast = nil -- only the spell handler below sets it, after this
     sourceBlockedCast = true
     lootTaken, channelEndedAt = true, -math.huge
     MF:Fire("TFL_FISHING_INVALIDATED",castSerial)
@@ -151,8 +162,17 @@ end
 for _, event in ipairs({ "UNIT_SPELLCAST_START", "UNIT_SPELLCAST_CHANNEL_START" }) do
     MF:OnUnit(event, "player", function(self, unit, _, spellID)
         if unit == "player" and not IsFishingSpell(spellID) then
-            self:TraceCatch("catch source blocked by " .. event .. " spell=" .. tostring(spellID))
+            local ok, info = pcall(C_Spell.GetSpellInfo, spellID)
+            local name = ok and type(info) == "table" and type(info.name) == "string" and info.name
+            self:TraceCatch("catch source blocked by " .. event .. " spell=" .. tostring(spellID)
+                .. (name and (" (" .. name .. ")") or ""))
+            -- Only a spell, and nothing else, stands against this cast so far. The game's own
+            -- fishing loot window can still clear it: a mount or ability that didn't break the
+            -- line (it failed, or was interrupted by clicking the bobber) leaves the bobber's fish.
+            local only = (not sourceBlockedCast or spellBlockedCast == castSerial)
+                and not next(interactions) and not nonFishingWindow
             InvalidateSource()
+            if only then spellBlockedCast = castSerial end
             sourceQuietUntil = GetTime() + LOOT_WINDOW
         end
     end)
@@ -223,6 +243,7 @@ MF:OnUnit("UNIT_SPELLCAST_CHANNEL_START", "player", function(self, unit, guid, s
     pendingLootSource = false
     nonFishingWindow = false
     sourceBlockedCast = next(interactions) ~= nil
+    spellBlockedCast = nil
     castStartedWithMail = interactions.mail and true or false
     castStartedWithQuest = interactions.quest and true or false
     castStartedWithVendor = interactions.vendor and true or false
@@ -249,6 +270,16 @@ MF:OnUnit("UNIT_SPELLCAST_CHANNEL_STOP", "player", function(self, unit, _, spell
 end)
 
 local function ReadLootWindow(self, opened)
+    -- Note what a non-fishing window holds before anything else, so its fish don't
+    -- warn as missed catches when they reach the bags
+    -- (READY can say "not fishing" before a live bobber's window is sorted out, so only once
+    -- no cast is out, or when OPENED says so)
+    if IsFishingLoot and not IsFishingLoot() and (opened or not RecentlyFishing()) then
+        for slot = 1, GetNumLootItems() do
+            local itemID = ItemIDFromLink(GetLootSlotLink(slot))
+            if itemID then otherLoot[itemID] = GetTime() end
+        end
+    end
     if GetServerTime()>=self.FRESH_START and castAt<self.FRESH_START then
         self:TraceCatch("loot scan rejected: launch-era fishing cast required") return
     end
@@ -281,10 +312,19 @@ local function ReadLootWindow(self, opened)
     if vendorOnly then
         for key in pairs(interactions) do if key ~= "vendor" then vendorOnly = false break end end
     end
+    -- A spell started during the cast, and nothing else: a window the game itself says is
+    -- fishing loot, for this same cast, is still the bobber's. A clam or crate is never fishing
+    -- loot, and a spell that did break the line leaves no bobber to loot.
+    local spellOnly = verified and spellBlockedCast == castSerial and not next(interactions)
+        and GetTime() - channelStartedAt < MAX_CHANNEL + LOOT_WINDOW
     if vendorOnly and (next(interactions) or sourceBlockedCast) then
         self:TraceCatch("vendor open: verified fishing window accepted")
+    elseif spellOnly then
+        self:TraceCatch("spell during cast: verified fishing window accepted")
     elseif next(interactions) or sourceBlockedCast then
-        self:TraceCatch("loot scan rejected: " .. (next(interactions) or "cast source blocked"))
+        -- Whether the game called it fishing loot tells a lost bobber from a crate you opened
+        self:TraceCatch("loot scan rejected: " .. (next(interactions) or "cast source blocked")
+            .. (IsFishingLoot and (verified and " (fishing loot)" or " (not fishing loot)") or ""))
         return
     end
     if IsFishingLoot and not verified then

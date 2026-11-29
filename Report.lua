@@ -342,6 +342,13 @@ local function PrintDiag(self)
         print("  quiet sync, last scan: " .. self:QuietSyncSummary())
         local asked = self:QuietSyncAsked()
         if #asked > 0 then print("    asked: " .. table.concat(asked, ", ")) end
+        local m = self.memberList
+        if m and m.at then
+            print(("    member list: %d names read %ds ago (%d fetched this session)%s"):format(m.names or 0,
+                math.floor(GetTime() - m.at), m.fetches or 0, m.state and ("; now " .. m.state) or ""))
+        elseif m then
+            print("    member list: " .. tostring(m.state))
+        end
         local r = self.rosterReply
         if r and not r.at then
             print(("    channel list: no reply to the last scan (our channel is number %s)")
@@ -352,11 +359,64 @@ local function PrintDiag(self)
                     tostring(r.expected), r.ours, r.channel, r.index, r.base, r.id))
             print("      text: " .. tostring(r.text))
         end
+        local log = self:ChannelLog()
+        if #log > 0 then
+            print("    channel history (with the game's channel number at the time):")
+            for i = math.max(1, #log - 5), #log do
+                local e = log[i]
+                print(("      %ds ago: %s (number %d)"):format(math.floor(GetTime() - e.at), e.what, e.id))
+            end
+        end
+        local known = self.knownRound
+        if known then
+            print(("    asked %d angler%s you've heard from instead (%ds ago)"):format(known.asked,
+                known.asked == 1 and "" or "s", math.floor(GetTime() - known.at)))
+        end
+        local tips = self.anglerTipsHeard
+        print(("    anglers passed on: %d on hand; this session %d new from %d list%s, %d list%s sent")
+            :format(self:AnglerTipsCount(), tips.names, tips.lists, tips.lists == 1 and "" or "s",
+                tips.sent, tips.sent == 1 and "" or "s"))
+        local waiting, oldest = self:SendQueueState()
+        print(("  send queue: %d waiting, oldest %ds"):format(waiting, oldest))
+        local pt = self.permitTrace
+        if pt then
+            print(("  permit asked of %s (whispered as %s) %ds ago: %s"):format(tostring(pt.to), tostring(pt.whisperTo),
+                math.floor(GetTime() - pt.at), #pt.heard > 0 and table.concat(pt.heard, "; ") or "nothing heard back"))
+        end
+        for _, ask in ipairs(self.permitAsksHeard or {}) do
+            print(("  permit asked of us by %s %ds ago: %s"):format(tostring(ask.from), math.floor(GetTime() - ask.at), ask.what))
+        end
+        local done, lost, refused, open = self:TransferCounts()
+        if done + lost + refused + open > 0 then
+            print(("  long messages received: %d whole, %d arriving, %d lost on the way%s"):format(done, open, lost,
+                refused > 0 and (", %d turned away (too many at once)"):format(refused) or ""))
+            local last = self.lastTransferLost
+            if last then
+                print(("    last lost: from %s, %d of %d parts, %ds ago"):format(tostring(last.from), last.got, last.n,
+                    math.floor(GetTime() - last.at)))
+            end
+        end
+        if waiting > 0 then print("    most waiting: " .. table.concat(self:SendQueueKinds(5), ", ")) end
         print(("  whispers sent this session: %d, player not found: %d%s"):format(
             self.whispersSent or 0, self.whispersNotFound or 0,
             self.lastNotFound and (" (last: " .. self.lastNotFound .. ")") or ""))
         print(("  accepted this session: %d record book entries, %d bounty scores, %d pool sightings")
             :format(sync.records, sync.bounties, sync.pools))
+        local refused, total = {}, 0
+        for why, n in pairs(self.recordRefusals or {}) do
+            refused[#refused + 1] = ("%s %d"):format(why, n)
+            total = total + n
+        end
+        if total > 0 then
+            table.sort(refused)
+            print(("  records turned away this session: %d (%s)"):format(total, table.concat(refused, ", ")))
+            local last = self.lastRecordRefusal
+            if last and last.holder then
+                local ahead = last.ahead and last.ahead > 0 and (", dated %dm ahead of the server"):format(math.floor(last.ahead / 60)) or ""
+                print(("    last: %s's %s, %s lb, %s%s"):format(tostring(last.holder), tostring(self:FishName(last.id) or last.id),
+                    tostring(last.w), last.why, ahead))
+            end
+        end
     end
     if self.handlerErrors then
         print(("  messages from other clients dropped as unreadable: %d (last: %s)"):format(
@@ -440,12 +500,51 @@ MF:Command("diag", "Other", "/tfl diag [chat] - addon state in a box you can cop
 
 local ROADS = { "CHANNEL", "GUILD", "PARTY", "RAID", "SAY", "YELL" }
 local ANSWER_AFTER = 4 -- seconds to collect roads before answering
-local sent = {}        -- nonce -> roads we managed to send down
+local sent = {}        -- nonce -> { tried roads, answers, who heard the channel }
 local heard = {}       -- nonce -> { from, roads }
 
-MF:Command("roads", "Other", "/tfl roads [full name] - test available message routes",
+-- Every answer counts, not just the first: a guildmate who answers first by
+-- guild says nothing about whether anyone heard the channel.
+local function Listen(self, nonce, tried, where)
+    local test = { tried = tried, answers = 0, byChannel = {} }
+    sent[nonce] = test
+    C_Timer.After(ANSWER_AFTER + 26, function()
+        sent[nonce] = nil
+        if test.answers == 0 then
+            self:Print("No route-test replies received. This does not prove that nobody is online or that a nearby angler lacks the addon.")
+            return
+        end
+        local triedChannel = false
+        for _, road in ipairs(tried) do if road == "channel" then triedChannel = true end end
+        if not triedChannel then return end
+        if #test.byChannel > 0 then
+            self:Print(("|cff3ee63e%d of %d who answered heard you on %s|r (%s). Addon messages do travel over a custom channel."):format(
+                #test.byChannel, test.answers, where, table.concat(test.byChannel, ", ", 1, math.min(#test.byChannel, 5))))
+        else
+            self:Print(("|cffff8000None of the %d who answered heard you on %s.|r"):format(test.answers, where))
+        end
+    end)
+end
+
+-- /tfl roads channel NAME: the ping on a channel of your choosing, alone, so
+-- two anglers who can both see each other's chat there can tell whether an
+-- addon message gets through too.
+local function NamedChannelTest(self, name, nonce)
+    local id, result = self:PingNamedChannel(name, "PING", nonce)
+    if not id then
+        self:Print(("You're not in a channel called %s. Type /join %s first, then try again."):format(name, name))
+        return
+    end
+    Listen(self, nonce, { "channel" }, name)
+    self:Print(("Sent one test on %s (number %d); the game answered %s. Anyone with The Fishing Log in %s answers within half a minute.")
+        :format(name, id, tostring(result), name))
+end
+
+MF:Command("roads", "Other", "/tfl roads [full name | channel NAME] - test available message routes",
     function(self, args, raw)
         local nonce = tostring(math.random(1000, 9999))
+        local named = raw and raw:match("^[Cc][Hh][Aa][Nn][Nn][Ee][Ll]%s+(%S+)$")
+        if named then return NamedChannelTest(self, named, nonce) end
         local tried, skipped = {}, {}
         for _, road in ipairs(ROADS) do
             if self:SendVia(road, "PING", nonce) then
@@ -468,19 +567,16 @@ MF:Command("roads", "Other", "/tfl roads [full name] - test available message ro
             self:Fire("TFL_ROSTER_SYNC")
             return
         end
-        sent[nonce] = tried
+        Listen(self, nonce, tried, "the channel")
         self:Print(("Queued tests over %s. Only peers reached by these routes can answer.")
             :format(table.concat(tried, ", ")))
         if #skipped > 0 then
             print(("  |cff858585Not available to you right now: %s.|r"):format(
                 table.concat(skipped, ", ")))
-        end
-        C_Timer.After(ANSWER_AFTER + 6, function()
-            if sent[nonce] then
-                sent[nonce] = nil
-                self:Print("No route-test replies received. This does not prove that nobody is online or that a nearby angler lacks the addon.")
+            for _, road in ipairs(skipped) do
+                if road == "channel" then print("  |cff858585Channel lookups: " .. self:ChannelLookups() .. "|r") end
             end
-        end)
+        end
     end)
 
 function MF.handlers.PING(self, sender, nonce)
@@ -500,17 +596,21 @@ function MF.handlers.PING(self, sender, nonce)
     p.roads[self.lastRoad or "?"] = true
 end
 
+local SHOW_ANSWERS = 5 -- answers printed one by one; the rest go in the summary
+
 function MF.handlers.PONG(self, sender, nonce, roads)
-    local tried = sent[nonce]
-    if not tried then return end
-    sent[nonce] = nil
+    local test = sent[nonce]
+    if not test then return end
+    test.answers = test.answers + 1
     local got = {}
     for road in (roads or ""):gmatch("[^+]+") do got[road] = true end
+    if got.channel then test.byChannel[#test.byChannel + 1] = self:ShortName(sender) end
+    if test.answers > SHOW_ANSWERS then return end
 
     self:Print(("%s heard you on: %s"):format(self:ShortName(sender),
         (roads or ""):gsub("%+", ", ")))
     local lost = {}
-    for _, road in ipairs(tried) do
+    for _, road in ipairs(test.tried) do
         if not got[road] then lost[#lost + 1] = road end
     end
     if #lost > 0 then

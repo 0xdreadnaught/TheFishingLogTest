@@ -1,4 +1,4 @@
--- Comm: hidden addon messages over the TheFishingLog channel and your group.
+-- Comm: hidden addon messages over the TFLAnglers channel and your group.
 --
 -- Messages are fields joined by "~", the first field being the type. Anything
 -- over the 255-byte limit is split into "P" parts and reassembled on arrival.
@@ -22,7 +22,14 @@
 local _, MF = ...
 
 MF.PREFIX = "FishingLog"
-MF.CHANNEL = "TheFishingLog"
+-- The channel anglers meet in: its member list is how The Fishing Log finds
+-- anglers outside your guild. 1.1.6 moved here from TheFishingLog, which the
+-- server had come to refuse some players outright (NOT_ALLOWED_IN_CHANNEL on
+-- every join, and no member list), while a fresh channel lists its members.
+MF.CHANNEL = "TFLAnglers"
+-- Channels of earlier versions, left once at login so they don't hold one of
+-- your ten channel slots.
+MF.OLD_CHANNELS = { "TheFishingLog" }
 -- Forever rejects addon sends over custom channels.
 MF.CUSTOM_CHANNEL_SUPPORTED = false
 local SEP = "~"
@@ -30,6 +37,13 @@ local MAX_LEN = 250
 local CHUNK_LEN = 220
 local CHANNEL_JOIN_DELAY = 30 -- let the client's saved/default channels restore first
 local CACHE_LIFETIME = 120   -- seconds to remember reassembly state
+-- A long message is given up when no new part has come for five minutes, not
+-- two minutes after its first: a book whispered by an angler whose queue is
+-- busy with their group can take longer than that and still be arriving (one
+-- was seen stalled at 10 of 23 parts for two whole minutes).
+-- (The idea is from a test build of The Fishing Log by another player.)
+local TRANSFER_IDLE = 300     -- seconds with no new part before a long message is given up
+local MAX_TRANSFER_AGE = 1800 -- and never kept longer than this, whatever comes
 local MAX_PARTS = 1024      -- allow large map syncs, reject unbounded chunk counts
 local MAX_PARTIAL = 64      -- bound incomplete messages during a busy sync
 local PRUNE_EVERY = 60
@@ -62,7 +76,9 @@ local function Pump()
         -- Channel numbers are mutable, including while bulk sync is queued.
         -- Never trust the numeric destination captured by Enqueue.
         local target = item.target
-        if item.dist == "CHANNEL" then target = MF:ChannelID() end
+        -- The road test's ping goes on the channel even while the channel road
+        -- is off: it is how we find out whether that road works again.
+        if item.dist == "CHANNEL" then target = MF:ChannelID(item.kind == "PING") end
         if item.dist ~= "CHANNEL" or target then
             if item.dist == "WHISPER" then
                 whispered[WhisperKey(target)] = now
@@ -91,7 +107,11 @@ local function Pump()
     end
 end
 
-local MATCH_CONTROL = { INV = true, INVNO = true, HOST2 = true, JOIN = true, LEAVE = true, CANCEL = true }
+-- PING and PONG (the road test) jump the queue too: a test that waits behind a
+-- book sync times out and says nothing arrived when nothing was sent yet.
+-- So does a fishing permit: someone is sat looking at "Asking..." for it.
+local MATCH_CONTROL = { INV = true, INVNO = true, HOST2 = true, JOIN = true, LEAVE = true, CANCEL = true,
+    PING = true, PONG = true, PERMITQ = true, PERMIT1 = true, PERMITNO = true }
 
 local function Enqueue(dist, target, msg, priority)
     local kind = msg:match("^([^~]+)")
@@ -112,7 +132,7 @@ local function Enqueue(dist, target, msg, priority)
     end
     if GetServerTime()>=MF.FRESH_START then msg=strjoin(SEP,"LIVE1",MF.FRESH_START,msg) end
     if #msg <= MAX_LEN then
-        local item = { dist = dist, target = target, msg = msg }
+        local item = { dist = dist, target = target, msg = msg, at = GetTime(), kind = kind }
         Insert(item)
         return
     end
@@ -120,9 +140,40 @@ local function Enqueue(dist, target, msg, priority)
     local n = math.ceil(#msg / CHUNK_LEN)
     for i = 1, n do
         local part = msg:sub((i - 1) * CHUNK_LEN + 1, i * CHUNK_LEN)
-        Insert({ dist = dist, target = target,
+        Insert({ dist = dist, target = target, at = GetTime(), kind = kind,
             msg = strjoin(SEP, "P", chunkID, i, n, part) })
     end
+end
+
+-- How far behind the send queue is, for /tfl diag: how many messages wait,
+-- and how long the oldest has waited. At about one a second, a long queue
+-- is minutes before an answer to anyone leaves.
+function MF:SendQueueState()
+    local oldest
+    for _, item in ipairs(queue) do
+        if item.at and (not oldest or item.at < oldest) then oldest = item.at end
+    end
+    return #queue, oldest and math.floor(GetTime() - oldest) or 0
+end
+-- Bulk answers (a record book, pool pages, frenzy sightings) wait their
+-- turn behind everything already queued, at about one message a second.
+-- Past this many waiting, a new one would be minutes old before it left, so
+-- it's skipped and the angler gets it the next time they ask.
+local BUSY_AT = 150
+function MF:SendQueueBusy() return #queue > BUSY_AT end
+-- What fills the queue, most first: "GUILD BOOK1 212" and so on.
+function MF:SendQueueKinds(limit)
+    local counts = {}
+    for _, item in ipairs(queue) do
+        local key = item.dist .. " " .. tostring(item.kind or "?")
+        counts[key] = (counts[key] or 0) + 1
+    end
+    local out = {}
+    for key, n in pairs(counts) do out[#out + 1] = { key = key, n = n } end
+    table.sort(out, function(a, b) return a.n > b.n or (a.n == b.n and a.key < b.key) end)
+    local lines = {}
+    for i = 1, math.min(limit or 5, #out) do lines[i] = out[i].key .. " " .. out[i].n end
+    return lines
 end
 
 -- A reward sync window must not elapse while its requests are still
@@ -145,9 +196,41 @@ end)
 -- Channel
 ------------------------------------------------------------------------
 
-function MF:ChannelID()
-    if not self.CUSTOM_CHANNEL_SUPPORTED or not self.db.settings.channel then return nil end
+-- Our channel's number as the channel list has it. After a /reload the
+-- game can list "6. TheFishingLog" while looking it up by name gives 0.
+function MF:ChannelNumberFromList()
+    if type(GetChannelList) ~= "function" then return end
+    local values = { GetChannelList() }
+    for i = 1, #values, 3 do
+        local id, name = values[i], values[i + 1]
+        if type(id) == "number" and id > 0 and type(name) == "string"
+            and name:lower() == self.CHANNEL:lower() then return id end
+    end
+end
+
+-- What each lookup of our channel says, for when the road test can't find it.
+function MF:ChannelLookups()
     local id, name = GetChannelName(self.CHANNEL)
+    local byNumber = "-"
+    if type(id) == "number" and id > 0 then
+        local a, b = GetChannelName(id)
+        byNumber = ("%s \"%s\""):format(tostring(a), tostring(b))
+    end
+    return ("by name %s \"%s\", by number %s, in the list %s, setting %s"):format(tostring(id), tostring(name),
+        byNumber, tostring(self:ChannelNumberFromList() or "none"), tostring(self.db.settings.channel))
+end
+
+function MF:ChannelID(evenIfOff)
+    if not (self.CUSTOM_CHANNEL_SUPPORTED or evenIfOff) or not self.db.settings.channel then return nil end
+    local id, name = GetChannelName(self.CHANNEL)
+    -- The road test goes by the name and the list. Looking the number up
+    -- again, as below, has been seen to fail on Forever with both agreeing.
+    if evenIfOff and not self.CUSTOM_CHANNEL_SUPPORTED then
+        local listed = self:ChannelNumberFromList()
+        if type(id) == "number" and id > 0 and type(name) == "string"
+            and name:lower() == self.CHANNEL:lower() and (listed == nil or listed == id) then return id end
+        return listed
+    end
     if type(id) ~= "number" or id <= 0 or type(name) ~= "string"
         or name:lower() ~= self.CHANNEL:lower() then return end
     local actualID, actualName = GetChannelName(id)
@@ -162,6 +245,30 @@ end
 local function JoinedID(self)
     local id=GetChannelName(self.CHANNEL)
     return type(id)=="number" and id>0 and id or nil
+end
+-- What happened to the channel this session, newest last, for /tfl diag: each
+-- join we asked for, each answer the server sent, and the channel number the
+-- game gave at that moment. On Forever the server can have you in the channel
+-- while the game still says number 0, and this is how that shows.
+local channelLog={}
+local function NoteChannel(self,what)
+    local id=GetChannelName(self.CHANNEL)
+    channelLog[#channelLog+1]={at=GetTime(),what=what,id=type(id)=="number" and id or 0}
+    if #channelLog>12 then table.remove(channelLog,1) end
+end
+function MF:ChannelLog(reset)
+    if reset then channelLog={} end -- for the tests
+    return channelLog
+end
+-- In the channel, by the game's number or by the server's word: on Forever the
+-- server can have you in while the game gives number 0 (joining a channel the
+-- server already has you in, as after a /reload, gets "left" then "joined"
+-- back and the game ends on the "left"). The roster scan asks by name, so the
+-- server's word is enough for it.
+function MF:InDiscoveryChannel()
+    if JoinedID(self) then return true end
+    local state=self.discoveryJoin
+    return state~=nil and state.serverIn~=nil
 end
 local function DiscoveryConnected(self,state)
     local remove=ChatFrame_RemoveChannel or (ChatFrameUtil and ChatFrameUtil.RemoveChannel)
@@ -196,35 +303,69 @@ function MF:DiscoveryJoinStatus()
     return ("Discovery channel not joined: %s. %d attempt(s); automatic retry in %ds. /tfl sync retries too.")
         :format(state.error or "join has not completed",state.attempts,delay)
 end
+-- GetChannelList's third value for our channel: the server has put it aside.
+function MF:ChannelSetAside()
+    if type(GetChannelList)~="function" then return false end
+    local values={pcall(GetChannelList)}
+    if not values[1] then return false end
+    for i=2,#values,3 do
+        local name,disabled=values[i+1],values[i+2]
+        if type(name)=="string" and not (issecretvalue and (issecretvalue(name) or issecretvalue(disabled)))
+            and name:lower()==self.CHANNEL:lower() then
+            return disabled==true
+        end
+    end
+    return false
+end
 function MF:JoinChannel(manual)
     if not self.db or not self.db.settings.channel then return false end
     local state,now=DiscoveryState(self),GetTime()
     if JoinedID(self) then DiscoveryConnected(self,state) return true end
     state.joined=false
+    -- The server told us we're in, though the game still says number 0. Asking
+    -- again can't help, and a join the server takes for a repeat may take you
+    -- out instead, so we wait for it to say we've left, or ten minutes.
+    if state.serverIn and now-state.serverIn<600 then
+        state.error="the server says you're in it, but the game still gives it number 0"
+        return false
+    end
+    -- The server can set the channel aside: the game still lists it, but
+    -- joining is "not allowed" and leaving a "wrong channel name". Asking
+    -- again only fills the history, so we wait until it isn't.
+    local okAside,aside=pcall(self.ChannelSetAside,self)
+    if okAside and aside then
+        if state.error~="set aside" then NoteChannel(self,"set aside by the server") end
+        state.error="set aside"
+        return false
+    end
     -- Explicit retries can bypass backoff, but never issue joins faster than 15s.
     if now-state.last<15 or (not manual and (now<state.readyAt or now<state.nextAt)) then return false end
     state.last=now state.attempts=state.attempts+1
-    state.nextAt=now+(state.attempts==1 and 15 or state.attempts==2 and 60 or 300)
+    state.nextAt=now+(state.attempts==1 and 15 or 60)
     if type(JoinTemporaryChannel)~="function" then state.error="channel join API unavailable"
     else
         local ok=pcall(JoinTemporaryChannel,self.CHANNEL)
         state.error=ok and "the client has not confirmed membership" or "the client rejected the join request"
+        NoteChannel(self,ok and "join asked" or "join refused by the game")
     end
-    C_Timer.After(2,function()
+    -- The answer can take a few seconds, so it's looked for twice before
+    -- anything is said.
+    local function Check(final)
         if self.discoveryJoin~=state or not self.db.settings.channel then return end
-        if not JoinedID(self) then
-            local count,names=ChannelSlots()
-            if count and count>=10 then
-                state.error=("all ten channel slots look taken (%s); leave one you don't use with /leave <number>")
-                    :format(table.concat(names,", "))
-            end
+        if JoinedID(self) then DiscoveryConnected(self,state) return end
+        if not final then return end
+        local count,names=ChannelSlots()
+        if count and count>=10 then
+            state.error=("all ten channel slots look taken (%s); leave one you don't use with /leave <number>")
+                :format(table.concat(names,", "))
         end
-        if JoinedID(self) then DiscoveryConnected(self,state)
-        elseif state.attempts>=3 and GetTime()-(state.warningAt or -math.huge)>=1800 then
+        if state.attempts>=3 and not state.serverIn and GetTime()-(state.warningAt or -math.huge)>=1800 then
             state.warningAt=GetTime()
             self:Print(self:DiscoveryJoinStatus())
         end
-    end)
+    end
+    C_Timer.After(2,function() Check(false) end)
+    C_Timer.After(10,function() Check(true) end)
     return false
 end
 function MF:EnsureDiscoveryChannel()
@@ -244,9 +385,36 @@ function MF:EnsureDiscoveryChannel()
 end
 function MF:LeaveChannel()
     self.discoveryJoin=nil
-    if JoinedID(self) then LeaveChannelByName(self.CHANNEL) end
+    if JoinedID(self) then LeaveChannelByName(self.CHANNEL) NoteChannel(self,"left (discovery turned off)") end
+end
+-- Whether the game lists us in a channel, by name.
+local function Listed(name)
+    local id=GetChannelName(name)
+    if type(id)=="number" and not (issecretvalue and issecretvalue(id)) and id>0 then return true end
+    if type(GetChannelList)~="function" then return false end
+    local values={pcall(GetChannelList)}
+    if not values[1] then return false end
+    for i=3,#values,3 do
+        local n=values[i]
+        if type(n)=="string" and not (issecretvalue and issecretvalue(n)) and n:lower()==name:lower() then return true end
+    end
+    return false
+end
+function MF:LeaveOldChannels()
+    if not self.db then return 0 end
+    local left=0
+    for _,name in ipairs(self.OLD_CHANNELS or {}) do
+        if name:lower()~=self.CHANNEL:lower() and Listed(name) and type(LeaveChannelByName)=="function" then
+            pcall(LeaveChannelByName,name)
+            NoteChannel(self,"left the old "..name.." channel")
+            left=left+1
+        end
+    end
+    return left
 end
 MF:On("TFL_LOGIN",function(self)
+    -- After the game has restored your channels, and before we join ours.
+    C_Timer.After(CHANNEL_JOIN_DELAY-5,function() self:LeaveOldChannels() end)
     self.discoveryJoin={attempts=0,last=-math.huge,nextAt=GetTime()+CHANNEL_JOIN_DELAY,readyAt=GetTime()+CHANNEL_JOIN_DELAY}
     local state=self.discoveryJoin
     C_Timer.After(CHANNEL_JOIN_DELAY,function()
@@ -358,11 +526,43 @@ end
 -- lists it: "[10. TheFishingLog] That operation is not permitted in this channel." A later
 -- try goes through, so the answer is kept for /tfl diag instead of shown. YOU_LEFT is let
 -- through: the chat window needs it to forget the channel, and leaving is yours to see.
+local function OurNotice(self, prefixed, base)
+    local ok, ours = pcall(function()
+        local name = type(base) == "string" and base ~= "" and base
+            or (type(prefixed) == "string" and prefixed:gsub("^%d+%.%s*", "")) or ""
+        return name:lower() == tostring(self.CHANNEL):lower()
+    end)
+    return ok and ours
+end
+
+-- Every answer the server sends about the channel, whether or not a chat
+-- window shows it: kept for /tfl diag, and joined or left is what we go by
+-- when the game's channel number says otherwise.
+MF:On("CHAT_MSG_CHANNEL_NOTICE", function(self, notice, _, _, prefixed, _, _, _, _, base)
+    if type(notice) ~= "string" or not OurNotice(self, prefixed, base) then return end
+    local state = self.discoveryJoin
+    NoteChannel(self, "server: " .. notice)
+    if not state then return end
+    if notice == "YOU_JOINED" or notice == "YOU_CHANGED" then
+        local was = state.serverIn
+        state.serverIn = GetTime()
+        -- The game's own join confirmation starts the search for who's in the
+        -- channel; when the game says 0 that never comes, so the server's word does.
+        if not was then
+            C_Timer.After(3, function()
+                if self.discoveryJoin == state and state.serverIn and not JoinedID(self) then
+                    self:Fire("TFL_ROSTER_SYNC")
+                end
+            end)
+        end
+    elseif notice == "YOU_LEFT" then
+        state.serverIn = nil
+    end
+end)
+
 function MF:IsDiscoveryChannelNotice(notice, prefixed, base)
     if notice == "YOU_LEFT" then return false end
-    local name = type(base) == "string" and base ~= "" and base
-        or (type(prefixed) == "string" and prefixed:gsub("^%d+%.%s*", "")) or ""
-    if name:lower() ~= tostring(self.CHANNEL):lower() then return false end
+    if not OurNotice(self, prefixed, base) then return false end
     if notice ~= "YOU_JOINED" and notice ~= "YOU_CHANGED" then
         local state = self.discoveryJoin
         if state and not JoinedID(self) then state.error = "the server answered " .. tostring(notice) end
@@ -439,12 +639,34 @@ function MF:SendWide(...)
     if group and self:ChannelID() then Enqueue(group, nil, msg) end
 end
 
+-- One message, straight to the client, on a channel named by the player:
+-- the road test's way to try a channel other than ours. Returns the channel
+-- number and what the game answered, or nil when we're not in it.
+function MF:PingNamedChannel(channel, ...)
+    local id = GetChannelName(channel)
+    if type(id) ~= "number" or id <= 0 then
+        id = nil
+        if type(GetChannelList) == "function" then
+            local values = { GetChannelList() }
+            for i = 1, #values, 3 do
+                if type(values[i]) == "number" and values[i] > 0 and type(values[i + 1]) == "string"
+                    and values[i + 1]:lower() == channel:lower() then id = values[i] end
+            end
+        end
+        if not id then return nil end
+    end
+    local msg = strjoin(SEP, ...)
+    if GetServerTime() >= self.FRESH_START then msg = strjoin(SEP, "LIVE1", self.FRESH_START, msg) end
+    local ok, result = pcall(C_ChatInfo.SendAddonMessage, self.PREFIX, msg, "CHANNEL", id)
+    return id, ok and result or ("an error: " .. tostring(result))
+end
+
 -- Send down one named road, for the road test. Returns false if that road
 -- isn't available to us at all (no channel, not in a group, no guild).
 function MF:SendVia(road, ...)
     local msg = strjoin(SEP, ...)
     if road == "CHANNEL" then
-        local id = self:ChannelID()
+        local id = self:ChannelID(true)
         if not id then return false end
         Enqueue("CHANNEL", id, msg)
     elseif road == "GUILD" then
@@ -533,17 +755,22 @@ local function Reassemble(self, sender, rest)
     local buf = partial[key]
     if buf and buf.n~=n then return end
     if not buf then
-        if self.Count(partial)>=MAX_PARTIAL then return end
-        buf = { n = n, got = 0, parts = {}, at = GetTime() }
+        if self.Count(partial)>=MAX_PARTIAL then
+            MF.transfersRefused = (MF.transfersRefused or 0) + 1
+            return
+        end
+        buf = { n = n, got = 0, parts = {}, at = GetTime(), lastAt = GetTime() }
         partial[key] = buf
     end
     if not buf.parts[i] then
         buf.parts[i] = part or ""
         buf.got = buf.got + 1
+        buf.lastAt = GetTime() -- only a new part keeps it alive, not a repeat
     end
     if buf.got == buf.n then
         partial[key] = nil
         finished[key] = GetTime()
+        MF.transfersDone = (MF.transfersDone or 0) + 1
         Dispatch(self, sender, table.concat(buf.parts))
     end
 end
@@ -572,6 +799,11 @@ MF:On("CHAT_MSG_ADDON", function(self, prefix, text, dist, sender)
     end
 end)
 
+-- For /tfl diag: long messages put together, given up, and turned away.
+function MF:TransferCounts()
+    return self.transfersDone or 0, self.transfersLost or 0, self.transfersRefused or 0, self.Count(partial)
+end
+
 function MF:ResetCommunicationState()
     queue,whispered,answered,partial,finished={},{},{},{},{}
     self.heard={}
@@ -589,7 +821,11 @@ MF:OnTick(function()
         if at < cutoff then finished[key] = nil end
     end
     for key, buf in pairs(partial) do
-        if buf.at < cutoff then partial[key] = nil end
+        if (buf.lastAt or buf.at) < GetTime() - TRANSFER_IDLE or GetTime() - buf.at > MAX_TRANSFER_AGE then
+            partial[key] = nil
+            MF.transfersLost = (MF.transfersLost or 0) + 1
+            MF.lastTransferLost = { from = key:match("^(.-)#"), got = buf.got, n = buf.n, at = GetTime() }
+        end
     end
     for topic, at in pairs(answered) do
         if at < cutoff then answered[topic] = nil end

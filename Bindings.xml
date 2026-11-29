@@ -19,6 +19,9 @@
     <Binding name="THEFISHINGLOG_LUREMENU" category="AddOns">
         TheFishingLog:ToggleLureMenu()
     </Binding>
+    <Binding name="THEFISHINGLOG_OUTFIT" category="AddOns">
+        TheFishingLog:ToggleFishingOutfit()
+    </Binding>
     <Binding name="THEFISHINGLOG_POLE" category="AddOns">
         TheFishingLog:TogglePole()
     </Binding>

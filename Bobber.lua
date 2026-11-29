@@ -67,12 +67,28 @@ local function Assist(wanted)
             end
         end
     else
+        local back={}
         for name,saved in pairs(borrowed) do
-            if GetVar(name)==saved.written then SetVar(name,saved.previous) end
+            if GetVar(name)==saved.written then SetVar(name,saved.previous) back[name]=saved end
             Trace(("restore %s, reads %s"):format(name,Text(GetVar(name))))
             borrowed[name]=nil
         end
         if MF.db then MF.db.bobberCVarRestore=nil end
+        -- Another fishing addon (Better Fishing) that borrowed the Interact Key after us took
+        -- our "on" for the player's, and puts it back after we've put theirs back. For a few
+        -- seconds, a setting turned back to ours goes back to the player's again.
+        if next(back) and C_Timer then
+            local function Recheck()
+                if next(borrowed) or Read(InCombatLockdown)==true or MF:IsCasting() then return end
+                for name,saved in pairs(back) do
+                    if GetVar(name)==saved.written and saved.previous~=saved.written then
+                        SetVar(name,saved.previous)
+                        Trace(("put back %s again, reads %s"):format(name,Text(GetVar(name))))
+                    end
+                end
+            end
+            for _,delay in ipairs({1,3,6}) do C_Timer.After(delay,Recheck) end
+        end
     end
 end
 local function Plate(unit)

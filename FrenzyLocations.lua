@@ -319,6 +319,7 @@ function MF.handlers.FWOBS1(self,sender,map,x,y,count,at)
     local n=self:MergeFrenzyObservation(sender,map,x/1000000,y/1000000,count,at,false)
     if n then self:UpdateFrenzyDiscoveryReview(n) end
 end
+local PACKED_SINCE,ROWS_PER_MESSAGE="1.1.6",6
 function MF:ShareOwnFrenzyObservations(target)
     local rows=self.cdb.frenzyProgress or {}
     local sorted={}
@@ -329,10 +330,40 @@ function MF:ShareOwnFrenzyObservations(target)
             and Number(p.at,GetServerTime()-AGE,GetServerTime()+60) then sorted[#sorted+1]=p end
     end
     table.sort(sorted,function(a,b)return a.at>b.at end)
-    for i=1,math.min(50,#sorted) do
-        local p=sorted[i]
-        if target then self:Whisper(target,"FWOBS1",p.map,math.floor(p.x*1000000+.5),math.floor(p.y*1000000+.5),p.count,p.at)
-        else self:SendWide("FWOBS1",p.map,math.floor(p.x*1000000+.5),math.floor(p.y*1000000+.5),p.count,p.at) end
+    local function Fields(p) return p.map,math.floor(p.x*1000000+.5),math.floor(p.y*1000000+.5),p.count,p.at end
+    if target then
+        -- One sighting a message, fifty to everyone who asked, was most of a
+        -- send queue hundreds long once every angler asked a few others.
+        -- 1.1.6 on: six to a message. Older: only the newest ten.
+        local seen=self.db.anglersSeen and self.db.anglersSeen[self:AnglerKey(target)]
+        local v=seen and seen.version
+        if v and not self:VersionNewer(PACKED_SINCE,v) then
+            local rows={}
+            for i=1,math.min(50,#sorted) do
+                rows[#rows+1]=table.concat({Fields(sorted[i])},",")
+                if #rows==ROWS_PER_MESSAGE or i==math.min(50,#sorted) then
+                    self:Whisper(target,"FWOBS2",table.concat(rows,";"))
+                    rows={}
+                end
+            end
+            return
+        end
+        for i=1,math.min(10,#sorted) do self:Whisper(target,"FWOBS1",Fields(sorted[i])) end
+        return
+    end
+    -- To the guild at every login and /reload: the newest ten, which is what
+    -- anyone who was online last time hasn't heard yet.
+    for i=1,math.min(10,#sorted) do self:SendWide("FWOBS1",Fields(sorted[i])) end
+end
+-- Several sightings in one message: "map,x,y,count,at;map,x,y,count,at".
+function MF.handlers.FWOBS2(self,sender,rows)
+    if type(rows)~="string" then return end
+    local n=0
+    for row in rows:gmatch("[^;]+") do
+        n=n+1
+        if n>ROWS_PER_MESSAGE then return end
+        local map,x,y,count,at=strsplit(",",row)
+        MF.handlers.FWOBS1(self,sender,map,x,y,count,at)
     end
 end
 function MF.handlers.FWREQ1(self,sender)
@@ -340,6 +371,7 @@ function MF.handlers.FWREQ1(self,sender)
     for key,at in pairs(requests) do if GetTime()-at>=300 then requests[key]=nil end end
     if self.Count(requests)>=100 then return end
     if self:SameAngler(sender,self.me) or (requests[who] and GetTime()-requests[who]<300) then return end
+    if self:SendQueueBusy() then return end
     requests[who]=GetTime()
     self:ReplySoon(2,8,function() self:ShareOwnFrenzyObservations(sender) end)
 end

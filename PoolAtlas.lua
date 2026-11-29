@@ -319,6 +319,7 @@ function MF.handlers.POREQ1(self, sender, map, cursor)
         end)
         return
     end
+    if self:SendQueueBusy() then replies[key] = nil return end
     self:ReplySoon(1, 8, function()
         local nodes = Nodes()
         -- Bounded pages keep bulk traffic below the live-match queue.

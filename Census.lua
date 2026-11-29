@@ -53,7 +53,6 @@ function MF:RequestCensus(quiet)
         censusRequestedAt=now
         self:SendWide("WHO", Version())
         if not self.CUSTOM_CHANNEL_SUPPORTED then
-            if not quiet and self.db.settings.channel and GetChannelName(self.CHANNEL)<=0 then self:JoinChannel(true) end
             self:Fire("TFL_ROSTER_SYNC")
             local peers={}
             for _,p in pairs(self:RecentCensusPlayers()) do peers[#peers+1]=p end
@@ -196,6 +195,8 @@ function MF:NoteSeen(name, version)
     end
     a.name = self:ShortName(name)
     a.at = time()
+    -- Heard from at last: no longer just a name someone passed on.
+    if self.db.anglerTips then self.db.anglerTips[key] = nil end
     if version and version ~= "?" then
         a.version = version
         a.versionAt = time() -- when we heard it, so a stale one isn't held against them
@@ -282,6 +283,36 @@ end
 function MF:AnglersSeenCount()
     return self.Count(self.db.anglersSeen)
 end
+
+------------------------------------------------------------------------
+-- A quiet start
+--
+-- On Forever a chat channel carries no addon messages, so there
+-- is no one place where every angler hears every other. The Fishing Log
+-- meets anglers through your guild, your group, and anglers you fish near
+-- (and the lists of names they pass on). Someone with no anglers in their
+-- guild starts out alone, and an empty board reads as a broken addon. So
+-- while you've heard from only a few, say how it works and how to speed it.
+------------------------------------------------------------------------
+local FEW_ANGLERS = 5
+local QUIET_START_AFTER = 300 -- give the usual sync a few minutes first
+
+function MF:FewAnglersNote()
+    local met = self:AnglersSeenCount()
+    if met >= FEW_ANGLERS then return nil end
+    return ("You've heard from %s so far. The Fishing Log meets other anglers through your guild, your group and the anglers you fish near, so your boards fill in as you go. Fishing in a party, or in a guild with other anglers, speeds it up.")
+        :format(met == 0 and "no other anglers" or met == 1 and "1 other angler" or (met .. " other anglers"))
+end
+
+MF:On("TFL_LOGIN", function(self)
+    if self.db.quietStartNoted then return end
+    C_Timer.After(QUIET_START_AFTER, function()
+        local note = not self.db.quietStartNoted and self:FewAnglersNote()
+        if not note then return end
+        self.db.quietStartNoted = true
+        self:Print(note)
+    end)
+end)
 
 MF:Command("anglers", "Other", "/tfl anglers - everyone the addon has ever heard from",
     function(self)

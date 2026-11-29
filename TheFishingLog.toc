@@ -3,7 +3,7 @@
 ## Category: Professions
 ## Notes: Location-based fishing: solo logs, live matches, spot records, bounties and an angler's journal.
 ## Author: Jake (new look based on Godfall's UI Rework, MIT)
-## Version: 1.1.4
+## Version: 1.1.6
 ## SavedVariables: TheFishingLogDB, TheFishingLogDiscord, AnglersLodgeDB
 ## SavedVariablesPerCharacter: TheFishingLogChar
 ## IconTexture: Interface\Icons\Trade_Fishing
@@ -65,6 +65,7 @@ Journal.lua
 AnglingTools.lua
 Cards.lua
 CardShare.lua
+Permit.lua
 HigherLower.lua
 MapMarkers.lua
 MapPins.lua
@@ -98,6 +99,7 @@ Rework\BountyPage.lua
 Rework\EventsPage.lua
 Rework\FrenzyPage.lua
 Rework\FinderPage.lua
+Rework\TacklePage.lua
 Rework\HerePage.lua
 Rework\GoalsPage.lua
 Rework\RealmPage.lua

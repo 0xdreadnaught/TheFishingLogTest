@@ -87,7 +87,7 @@ local DEFAULT_SETTINGS = {
     recordAlerts = true,  -- chat alerts when records fall in your zone
     invites = true,       -- "join this match?" pop-ups
     invitesFromAnyone = true, -- take direct invites from outside guild/friends/party; opt out, not in
-    channel = true,       -- use the realm-wide TheFishingLog channel
+    channel = true,       -- use the realm-wide TFLAnglers channel
     autoBoard = true,     -- open the board when you start fishing
     minimap = true,       -- minimap button
     mapFrenzy = true,     -- frenzy marks on the world map
@@ -142,11 +142,15 @@ local DEFAULT_SETTINGS = {
     goalTracker = true,   -- your fishing goals under the quest tracker
     floatCatches = true,  -- each catch rises off the water, like combat text
     nearbyCatches = true, -- share and show same-faction catches at our spot
+    permitShare = true,   -- anglers who ask (View Fishing Permit) are shown your permit
     nearbyNotableOnly = false,
     loginRecap = true,
     floatX = 0, floatY = 140,
     castClick = "BUTTON2", -- what casts: right-click by default, or any key
     castDouble = true,    -- press it twice, so a stray press doesn't cast
+    oneButton = false,    -- the cast key also puts the pole on, and a lure on it
+    oneButtonPole = true, -- (under oneButton) a press with no pole in hand puts it on
+    oneButtonLure = true, -- (under oneButton) a press with no lure on the pole puts one on
     autoSwapCombat = false, -- swap to combat weapon when attacked, pole back after
     tooltipItems = true,  -- Fishing Log details on fish item tooltips
     tooltipPlayers = true, -- angler rank and status on player tooltips
@@ -250,11 +254,15 @@ function MF:PlayerName()
 end
 
 -- Forever's UnitName can omit the surname. Use the full player identity.
-function MF:TargetPlayerName()
-    if not UnitIsPlayer("target") then return end
-    local name,realm=UnitFullName("target")
-    if type(name)~="string" or name=="" then return end
+function MF:UnitPlayerName(unit)
+    if type(unit)~="string" or not UnitIsPlayer(unit) then return end
+    local ok,name,realm=pcall(UnitFullName,unit)
+    if not ok or type(name)~="string" or name=="" or (issecretvalue and issecretvalue(name)) then return end
+    if issecretvalue and issecretvalue(realm) then realm=nil end
     return self:FullName(name,realm)
+end
+function MF:TargetPlayerName()
+    return self:UnitPlayerName("target")
 end
 
 -- Names reach us in three shapes. Our own client gives "First Last-Realm";
@@ -708,6 +716,7 @@ local function InitDB()
     db.fishNames = db.fishNames or {} -- itemID -> name, as the game last gave it
     db.spotWhere = db.spotWhere or {} -- key -> { map, x, y, mine }: where to go
     db.anglersSeen = db.anglersSeen or {} -- angler key -> { name, at, version }
+    db.anglerTips = db.anglerTips or {} -- anglers others told us about: key -> { name, at, version, from }
     db.factions = db.factions or {} -- angler key -> "A" or "H", when they tell us
     db.peers = nil -- other anglers' profile backups, from before saving worked
     db.notices = db.notices or {}

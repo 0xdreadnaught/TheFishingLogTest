@@ -120,6 +120,7 @@ BINDING_NAME_THEFISHINGLOG_FINDER = "Open Find waters"
 _G["BINDING_NAME_CLICK TheFishingLogLureButton:LeftButton"] = "Put your best lure on"
 BINDING_NAME_THEFISHINGLOG_LUREMENU = "Open the lure menu"
 BINDING_NAME_THEFISHINGLOG_POLE = "Swap fishing pole / weapon"
+BINDING_NAME_THEFISHINGLOG_OUTFIT = "Change into or out of your fishing outfit"
 BINDING_NAME_THEFISHINGLOG_STOP = "Stop the fishing log"
 
 -- The settings window from a key: shut if it's open

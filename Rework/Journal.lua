@@ -510,7 +510,10 @@ end
 
 function J:Build()
     if f then return f end
-    f = W:Window("AnglersLodgeJournal", "The Fishing Log", 780, 580, ns.ICON)
+    -- The version in grey after the name, as the old journal had it, so screenshots show it
+    local v = MF and MF.Version and MF:Version()
+    f = W:Window("AnglersLodgeJournal", v and ("The Fishing Log  |cffa0a0a0v%s|r"):format(v) or "The Fishing Log",
+        780, 580, ns.ICON)
     f:SetScale(ns.db.scale or 1)
     f:SetFrameStrata("HIGH")
     f.onMoved = SavePosition

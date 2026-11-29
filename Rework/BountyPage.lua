@@ -89,7 +89,10 @@ local function Make(kind)
     if kind == "row" then return StandingRow() end
     local fr = CreateFrame("Frame")
     fr.text = W:Label(fr, "GameFontDisable")
-    fr.text:SetPoint("CENTER")
+    -- Both sides pinned so a longer note wraps inside the list.
+    fr.text:SetPoint("LEFT", 10, 0)
+    fr.text:SetPoint("RIGHT", -10, 0)
+    fr.text:SetJustifyH("CENTER")
     return fr
 end
 
@@ -374,7 +377,11 @@ function P:Refresh(state)
         items[#items + 1] = { kind = "row", h = 28, e = e, place = place, index = i, xp = rewards[place],
             scoreText = MF:BountyScoreText(kind, e.weight, nil, e.specimen) }
     end
-    if #items == 0 then items[1] = { kind = "note", h = 60, text = has and "No entries yet. The podium is empty." or "" } end
+    if #items == 0 then
+        local few = has and MF.FewAnglersNote and MF:FewAnglersNote()
+        items[1] = { kind = "note", h = few and 110 or 60, text = has and ("No entries yet. The podium is empty."
+            .. (few and ("\n\n" .. few) or "")) or "" }
+    end
     self.items = items
     self.list:SetItems(items, true)
     self.standHeader:SetText(("Standings   |cffa0a0a0podium pays %s|r"):format(

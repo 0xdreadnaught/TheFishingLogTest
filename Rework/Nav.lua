@@ -275,6 +275,10 @@ function N:Spec(state)
     local toggles, commands, used = {}, {}, {}
     -- Find waters (1.1.4) has its own bar for skill, level, filter and search
     if ToolsView(state, "finder") and ns.FinderPage then return { tabs = tabs, toggles = toggles, commands = commands } end
+    -- The Tacklebox is the wardrobe: no Wardrobe button over it (unless it couldn't draw)
+    if ToolsView(state, "tackle") and ns.TacklePage and ns.TacklePage.frame then
+        return { tabs = tabs, toggles = toggles, commands = commands }
+    end
     for _, pair in ipairs(TOGGLES) do
         local a, b = pair[1], pair[2]
         local hasA, hasB = Has(state, a), Has(state, b)
