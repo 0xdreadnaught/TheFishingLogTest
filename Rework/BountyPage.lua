@@ -454,7 +454,11 @@ function P:Refresh(state)
     local rewards = MF.BOUNTY_REWARDS and MF.BOUNTY_REWARDS[kind] or {}
     local items, entered, placeW = self:StandingItems(kind, has and MF:BountyStandings(kind) or {})
     self.entered, self.placeW = entered, placeW
-    if #items == 0 then items[1] = { kind = "note", h = 60, text = has and "No entries yet. The podium is empty." or "" } end
+    if #items == 0 then
+        local few = has and MF.FewAnglersNote and MF:FewAnglersNote()
+        items[1] = { kind = "note", h = few and 110 or 60, text = has and ("No entries yet. The podium is empty."
+            .. (few and ("\n\n" .. few) or "")) or "" }
+    end
     self.items = items
     self.list:SetItems(items, true)
     self.payout:SetText(rewards[1] and ("Podium pays %d / %d / %d XP"):format(rewards[1], rewards[2] or 0, rewards[3] or 0) or "")

@@ -1,3 +1,4 @@
+time = time or os.time -- (1.1.6) Records.lua stamps angler lists with the wall clock
 -- No game or network use: exercise the real record and transport handlers.
 local source=arg[1] or ""
 local now=100
@@ -52,6 +53,8 @@ local function Client(name,records,recordSource)
     function c:ShareCurrentBounties() end
     function c:ShareNotices() end
     function c:MarkAnswered() end
+    function c:AnglersSeen() return {} end -- (1.1.6) Census.lua's, for the angler list a sync now carries
+    function c:SendQueueBusy() return false end -- (1.1.6) Comm.lua's; these clients do not load it
     function c:RefreshJournal() end
     function c:NoteFaction() end
     function c:FactionOf() return "H" end
@@ -154,7 +157,7 @@ test("per-peer rotation reaches legacy receivers while preserving own-record pri
     for i=1,160 do a:MergeRecord("a100",1,2000+i,i+1,a.me,1800000000,false) end
     a.db.anglersSeen[a:AnglerKey(c.me)]={version="1.1.4"}
     for round=1,24 do
-        now=now+121
+        now=now+901 -- (1.1.6) a book goes to the same angler once in fifteen minutes, where 1.1.4 allowed two
         for _,peer in ipairs({b,c}) do
             a.handlers.RASK(a,peer.me,"ACK1",1,1,1,"1.1.4")
             local packets,size=deliverBooks(a,peer)
@@ -227,7 +230,7 @@ test("continuous slow transfers still have a hard lifetime bound",function()
         for second=1,30 do now=now+1;for _,fn in ipairs(c.ticks) do fn(c) end end
         c:Fire("CHAT_MSG_ADDON","FishingLogTest",strjoin("~","P",4,i,70,i==1 and "LIVE2~1~?~TEST~" or "x"),"WHISPER","Sender")
     end
-    assert(not got and c.transfersExpired>0)
+    assert(not got and c.transfersLost>0)
 end)
 
 if failures>0 then error(failures.." sync regression(s)") end

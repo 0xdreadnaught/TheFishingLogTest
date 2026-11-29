@@ -675,7 +675,10 @@ function P:Anglers(state, items)
         items[#items + 1] = { kind = "note", h = 24, text = ("Your board, not the realm's: %d %s holding records at %d %s your client has heard of. |cffff9d00You|r and |cff3ee63eyour guild|r are picked out."):format(
             #list, #list == 1 and "angler" or "anglers", spots, spots == 1 and "spot" or "spots") }
         local met = MF.AnglersSeenCount and MF:AnglersSeenCount() or 0
-        if met > #list then
+        local few = MF.FewAnglersNote and MF:FewAnglersNote()
+        if few then
+            items[#items + 1] = { kind = "note", h = 48, text = "|cffffd100A quiet start?|r " .. few }
+        elseif met > #list then
             items[#items + 1] = { kind = "note", h = 20, text = ("You've heard from %d anglers in all; the rest hold no records yet. |cffffd100/tfl anglers|r lists them."):format(met) }
         end
         local online = MF.CensusCount and MF:CensusCount() or 0

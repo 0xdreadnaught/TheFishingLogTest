@@ -144,8 +144,9 @@ local NOT_FISH = {
     15324, 15743, 15745, 15746, 15895, 15926, 15928, 15932, 15933, 15938, 15939, 16218,
     17057, 17058, 20708, 20709, 21113, 21114, 21150, 21151, 21228, 209027,
     -- Not in the loot table but fished up all the same, and weighed into
-    -- records: vials, a club, lures and a bottle.
-    3372, 6530, 6532, 6651, 8925, 15222,
+    -- records: vials, a club, lures and a bottle. 3371 is the Empty Vial, which was
+    -- still weighed and paid XP as if it were a fish.
+    3371, 3372, 6530, 6532, 6651, 8925, 15222,
 }
 
 MF.NOT_FISH = {}

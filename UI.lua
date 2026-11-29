@@ -440,9 +440,9 @@ local function CreateBoard()
     StyleIcon(lure, FISHING_ICON, "Apply lure", "Left-click: puts your best lure on your pole. Right-click: choose a lure.")
     board.cast, board.lure = cast, lure
 
-    board.pole = IconButton(board, FISHING_ICON, "Fishing gear", "Left-click: swap pole. Right-click: Fishing Outfit wardrobe.",
+    board.pole = IconButton(board, FISHING_ICON, "Fishing gear", "Left-click: swap pole. Right-click: change into your fishing outfit, or back.",
         function(_,button)
-            if button == "RightButton" then MF:OpenFishingOutfit() else MF:TogglePole() end
+            if button == "RightButton" then MF:ToggleFishingOutfit() else MF:TogglePole() end
         end)
     board.pole:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     board.stop = IconButton(board, "Interface\\Icons\\INV_Misc_PocketWatch_01", "Stop the log",

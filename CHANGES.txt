@@ -6,6 +6,45 @@ CurseForge. This build only sees anglers who run the test build.
 Folder: TheFishingLogTest. Version line stays 1.1.4; the build number is the
 X-Build line in the toc and shows in the journal title and diagnostics.
 
+Build 27 - rebuilt on the original's 1.1.6
+- The original's 1.1.5 and 1.1.6 are merged in whole: the Tacklebox, Fishing
+  Permits, the one-button cast, the member-list scan, anglers passing each
+  other on (ALIST1), records at unnamed waters travelling (the comma in their
+  key is a colon on the wire), the quiet-start notes and the longer
+  /tfl diag. The version line is now 1.1.6.
+- Everything from builds 1 to 26 is kept. Where the two touched the same
+  lines:
+  - Channel: the test build keeps its own names. The original's move to its
+    new channel and its leaving of the old one are switched off here
+    (MF.OLD_CHANNELS is empty). Its new handling of a channel the server has
+    you in under number 0, or has set aside, is kept and works on whichever
+    of the test build's names is in use.
+  - Long transfers: the original now gives up after five minutes with no new
+    part, an idea it took from this build, which used two. The original's
+    five minutes and its counters are used; the sync report's handling of a
+    transfer that never finished is kept on top.
+  - A record book goes to the same angler once in fifteen minutes (the
+    original's new limit; it was two). The rotating share of other anglers'
+    records therefore moves on more slowly per angler.
+  - Bounty standings: this build's rows, with the original's quiet-start note
+    when the board is empty.
+  - Journal window: the original's version in the title, shown with the
+    build number; this build's 1140 x 620 size.
+- Fitted to the test build:
+  - The original's road test on a named channel (/tfl roads channel NAME)
+    built its own LIVE1 envelope. It now sends LIVE2 with the world code,
+    like every other message.
+  - The angler names others pass on are kept per region and rule set.
+  - The blocked-action check names the addon by its folder, so it works
+    under this folder name.
+  - The settings text names this build's channel.
+- Builds 26 and earlier still hear this one, but drop records at unnamed
+  waters, as 1.1.4 did. From 6 December a copy still on a 1.1.4 base stops
+  counting for shared scores on updated copies (the original's two-releases
+  rule), so testers should update.
+- Not seen in game yet: any of it. In particular the Tacklebox page inside
+  this build's narrower right-hand pane.
+
 Build 26 - spare channels carry when they were made; a move is announced in the old channel
 - A spare channel's name now holds when it was made: the base name, "x", the
   seconds since the addon's launch date in base 36 by the SERVER's clock

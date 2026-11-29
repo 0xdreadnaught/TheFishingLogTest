@@ -108,7 +108,84 @@ function MF:SaveFishingOutfit()
     end
     if n == 0 then self:Print("Select at least one slot containing an item to save.") return false end
     state.items, state.savedAt = items, GetServerTime()
-    state.message = ("Saved %d pieces. Your fishing outfit is ready."):format(n)
+    state.message = ("Saved %d %s. Your fishing outfit is ready."):format(n, n == 1 and "piece" or "pieces")
+    self:Print(state.message)
+    self:RefreshFishingOutfit()
+    return true
+end
+
+-- Building the outfit piece by piece, from your bags: no need to wear it first.
+-- Which slots an item can go in, by the game's equip location (nil when the client can't say).
+local FITS = {
+    INVTYPE_HEAD={1}, INVTYPE_NECK={2}, INVTYPE_SHOULDER={3}, INVTYPE_CLOAK={15},
+    INVTYPE_CHEST={5}, INVTYPE_ROBE={5}, INVTYPE_WRIST={9}, INVTYPE_HAND={10},
+    INVTYPE_WAIST={6}, INVTYPE_LEGS={7}, INVTYPE_FEET={8}, INVTYPE_FINGER={11,12},
+    INVTYPE_TRINKET={13,14}, INVTYPE_WEAPON={16,17}, INVTYPE_2HWEAPON={16},
+    INVTYPE_WEAPONMAINHAND={16}, INVTYPE_WEAPONOFFHAND={17}, INVTYPE_HOLDABLE={17},
+    INVTYPE_SHIELD={17}, INVTYPE_RANGED={18}, INVTYPE_RANGEDRIGHT={18}, INVTYPE_THROWN={18},
+    INVTYPE_RELIC={18},
+}
+local function SlotName(slot)
+    for _,entry in ipairs(SLOTS) do if entry[1] == slot then return entry[2] end end
+    return "slot"
+end
+function MF:OutfitItemFits(link,slot)
+    if not C_Item or type(C_Item.GetItemInfoInstant) ~= "function" then return true end
+    local ok,_,_,_,equipLoc = pcall(C_Item.GetItemInfoInstant,link)
+    local fits = ok and FITS[equipLoc]
+    if not fits then
+        -- Something that isn't worn at all (a fish, a bag) doesn't fit; a client that can't say lets it
+        if ok and type(equipLoc) == "string" then return false end
+        return true
+    end
+    for _,s in ipairs(fits) do if s == slot then return true end end
+    return false
+end
+
+-- Make an item the outfit's piece for a slot. Works while you're changed into the outfit too:
+-- the restore point only ever holds your everyday gear.
+function MF:SetOutfitPiece(slot,link)
+    local state = State(self)
+    if InCombatLockdown() or self.outfitChanging then
+        self:Print("Change the outfit out of combat, once any gear change has finished.") return false
+    end
+    local inOutfit = false
+    for _,entry in ipairs(SLOTS) do if entry[1] == slot then inOutfit = true end end
+    if not inOutfit or type(link) ~= "string" then return false end
+    local name = link:match("|h%[(.-)%]|h") or link
+    if not self:OutfitItemFits(link,slot) then
+        self:Print(("%s doesn't go in your %s."):format(name,SlotName(slot):lower())) return false
+    end
+    if slot == 17 and state.selected[16] and IsPole(state.items[16]) then
+        self:Print("A fishing pole needs both hands, so the outfit leaves your off hand empty.") return false
+    end
+    state.items[slot] = {link=link}
+    state.selected[slot] = true
+    -- A pole takes both hands: whatever the outfit had in the off hand goes
+    if slot == 16 and IsPole(state.items[16]) then state.selected[17] = false state.items[17] = nil end
+    state.savedAt = GetServerTime()
+    state.message = ("%s is your fishing outfit's %s."):format(name,SlotName(slot):lower())
+    self:RefreshFishingOutfit()
+    return true
+end
+
+-- Leave a slot out of the outfit: changing into it won't touch that slot
+function MF:ClearOutfitPiece(slot)
+    local state = State(self)
+    if self.outfitChanging then return false end
+    state.selected[slot] = false
+    state.items[slot] = nil
+    state.message = ("Your %s is left alone when you change."):format(SlotName(slot):lower())
+    self:RefreshFishingOutfit()
+    return true
+end
+
+-- Let go of the remembered everyday gear, for when a piece of it is gone for good
+function MF:ForgetEverydayGear()
+    local state = State(self)
+    if self.outfitChanging then return false end
+    state.previous = nil
+    state.message = "Everyday gear forgotten. What you're wearing now is what you'll change back into next time."
     self:Print(state.message)
     self:RefreshFishingOutfit()
     return true
@@ -429,6 +506,44 @@ MF:On("TFL_LOGIN",function(self)
     local state = self.cdb.gear and self.cdb.gear.outfit
     if state and state.previous then state.message = "Your previous gear is remembered. Click Restore whenever you are ready." end
 end)
-MF:Command("outfit","Gear","/tfl outfit - open your fishing wardrobe",MF.OpenFishingOutfit)
+-- Into the fishing outfit, or back out of it: the key, the board's pole button (right-click),
+-- /tfl outfit and one-button fishing all come here
+function MF:FishingOutfitReady()
+    local state = State(self)
+    for _,entry in ipairs(SLOTS) do
+        local slot = entry[1]
+        if state.selected[slot] and state.items[slot] then return true end
+    end
+    return false
+end
+
+-- Does the outfit put a pole in your hands?
+function MF:FishingOutfitHasPole()
+    local state = State(self)
+    return state.selected[16] and IsPole(state.items[16]) or false
+end
+
+function MF:ToggleFishingOutfit()
+    local state = State(self)
+    if InCombatLockdown() then self:Print("The game doesn't let gear change in a fight. Try again once it's over.") return false end
+    if self.outfitChanging then self:Print("Still changing: one moment.") return false end
+    if state.previous then return self:ApplyFishingOutfit(true) end
+    if not self:FishingOutfitReady() then
+        self:Print("You haven't built a fishing outfit yet. Drag your fishing gear onto your character in Journal > Tacklebox.")
+        if self.OpenAnglingTools then self:OpenAnglingTools("tackle") end
+        return false
+    end
+    return self:ApplyFishingOutfit(false)
+end
+
+MF:Command("outfit","Gear","/tfl outfit - change into your fishing outfit, or back. /tfl outfit open shows it",
+    function(self,args)
+        local what = type(args) == "table" and args[1] or args
+        if type(what) == "string" and what:lower() == "open" then
+            if self.OpenAnglingTools then self:OpenAnglingTools("tackle") else self:OpenFishingOutfit() end
+            return
+        end
+        self:ToggleFishingOutfit()
+    end)
 
 function MF:ResetFishingOutfit() op=nil if panel then panel:Hide() end end

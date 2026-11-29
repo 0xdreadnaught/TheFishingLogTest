@@ -1,3 +1,4 @@
+time = time or os.time -- (1.1.6) Records.lua stamps angler lists with the wall clock
 -- No game or network use: exercise the real record and transport handlers.
 local source=arg[1] or ""
 local now=100
@@ -52,6 +53,8 @@ local function Client(name,records,recordSource)
     function c:ShareCurrentBounties() end
     function c:ShareNotices() end
     function c:MarkAnswered() end
+    function c:AnglersSeen() return {} end -- (1.1.6) Census.lua's, for the angler list a sync now carries
+    function c:SendQueueBusy() return false end -- (1.1.6) Comm.lua's; these clients do not load it
     function c:RefreshJournal() end
     function c:NoteFaction() end
     function c:FactionOf() return "H" end

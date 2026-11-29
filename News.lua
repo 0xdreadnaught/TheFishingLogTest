@@ -30,6 +30,30 @@ local SIDE = 22
 -- person who sent the report and by everyone wondering whether sending one
 -- is worth the trouble.
 MF.NEWS = {
+    { v = "1.1.6", released = "2026-11-29", items = {
+        { "Anglers meet in a new channel, TFLAnglers.",
+          "The server had started refusing some players the old channel. The Fishing Log moves you over and leaves the old one, and now reads who's in the channel from the Chat Channels list, so you find anglers outside your guild. Thanks to Troma for the way in." },
+        { "Records reach everyone.",
+          "Records caught at waters the game has no name for were dropped on the way to other anglers. They travel now, and long record books are no longer given up while still arriving." },
+        { "Anglers pass each other on.",
+          "A sync now carries a short list of anglers you've heard from, so reaching one angler finds you a dozen. The send queue stays short, even in a busy guild." },
+        { "Fishing Permits, fixed and redesigned.",
+          "A new look, View Fishing Permit from a party or raid frame asks the right player and waits longer for the answer, and a specimen's weight reads right." },
+        { "A quiet start explains itself.",
+          "While you've met few anglers, the Realm page and bounty podium say how to meet more, and /tfl diag says much more about sync." },
+    } },
+    { v = "1.1.5", released = "2026-11-28", items = {
+        { "The Tacklebox is your fishing outfit.",
+          "Your character in the middle with every slot around it. Drag a piece from your bags onto a slot to make it part of your fishing outfit, and change in and out with one button, a key, or right-click on the board's pole." },
+        { "Your Fishing Permit.",
+          "Your rank, skill, catches, heaviest fish and outfit on one card. Link it in chat, or right-click another angler and View Fishing Permit. /tfl permit shows yours." },
+        { "One button does it all, if you want it.",
+          "Switch it on under Key bindings and your cast key puts your pole on, then your lure, then casts and lands the fish." },
+        { "Sync finds more anglers.",
+          "When the game won't say who's in the channel, The Fishing Log asks anglers you've met instead, and the ListChannelByName error is gone." },
+        { "And a few fixes.",
+          "Catches count after a mid-cast mount, the Interact Key goes back off alongside Better Fishing, number-pad keys work either way Num Lock is, fish from crates don't warn, and an Empty Vial is junk." },
+    } },
     { v = "1.1.4", released = "2026-11-27", items = {
         { "Goals, rebuilt: up to three at once.",
           "Each goal has a progress bar and where to fish it, with new kinds (a grade, a whole zone, a skill, a bounty podium), suggestions from your own log, and a tracker under your quest log." },

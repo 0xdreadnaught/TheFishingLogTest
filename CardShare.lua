@@ -112,7 +112,12 @@ function MF:PrepareCardShare(id,road,target)
         target=tonumber(number)
         local id,name
         if target and target>=1 and target<=99 and type(GetChannelName)=="function" then id,name=GetChannelName(target) end
-        if id~=target or type(name)~="string" or name=="" or name:lower()==self.CHANNEL:lower() then
+        -- (test build) the finder channel under whichever of its names is in use
+        local ours=type(name)=="string" and (name:lower()==MF.CHANNEL:lower() or (MF.IsOurChannelName and MF:IsOurChannelName(name)))
+        for _,old in ipairs(MF.OLD_CHANNELS or {}) do
+            if type(name)=="string" and name:lower()==old:lower() then ours=true end
+        end
+        if id~=target or type(name)~="string" or name=="" or ours then
             self:Print("Enter the number of a joined chat channel, such as 1 for General or 2 for Trade.") return false
         end
     end

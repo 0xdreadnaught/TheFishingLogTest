@@ -271,6 +271,11 @@ local PAGES = {
 
 { key = "anglers", title = "Other anglers", icon = "Interface\\Icons\\INV_Misc_Fish_09",
   intro = "Spotting fellow anglers, and hearing about their catches.", items = {
+    { kind = "head", text = "Your fishing permit" },
+    { key = "permitShare", label = "Let other anglers view your permit",
+      desc = "Right-click you and View Fishing Permit. /tfl permit shows yours.",
+      tip = "Your rank, skill, catches and fishing outfit, as on your permit. Off, an angler who asks is told it's private. "
+        .. "A permit you link in chat yourself is shown either way." },
     { kind = "head", text = "The gold hook" },
     { key = "anglerNameplateHook", label = "On nameplates",
       tip = "Marks players whose Fishing Log you've heard from in the last three days. It uses the "
@@ -294,7 +299,7 @@ local PAGES = {
     { key = "tooltipPlayers", label = "Angler rank on player tooltips" },
     { kind = "head", text = "The realm" },
     { key = "channel", label = "Discover anglers across the realm",
-      desc = "Joins TheFishingLog channel, kept out of your chat.",
+      desc = "Joins the " .. tostring(MF and MF.CHANNEL_BASE or "TheFishingLogTest") .. " channel, kept out of your chat.",
       onChange = function(on) if on then MF:JoinChannel() else MF:LeaveChannel() end end },
 } },
 
@@ -317,10 +322,26 @@ local PAGES = {
       -- On and greyed while the cast key is a mouse button the camera needs
       forced = function() return MF:CastNeedsDouble() end,
       forcedDesc = "Always on with a mouse button, so it can still turn the camera." },
+    { key = "oneButton", label = "One button does it all",
+      desc = "Your cast key puts the pole on, then a lure, then casts.",
+      tip = "Each press does the next thing needed: pole, lure, cast, land. Putting a lure on takes "
+        .. "a few seconds, and the key waits while it does. With a keyboard key, that key is "
+        .. "yours for fishing even before the pole is out, so pick one you don't need for anything else.",
+      onChange = function() MF:ApplyCastBinding() end },
+    { key = "oneButtonPole", parent = "oneButton", label = "Put your pole on, or your whole outfit",
+      desc = "Your fishing outfit if it has a pole. Keyboard keys only.",
+      tip = "With a fishing outfit that has a pole in it, the press changes you into the whole outfit; without one, it just puts the pole on. Right-click never does this: a double right-click in a city isn't asking to fish.",
+      onChange = function() MF:ApplyCastBinding() end },
+    { key = "oneButtonLure", parent = "oneButton", label = "Put a lure on when it runs out",
+      desc = "Your best lure from your bags, or the fishing hat when it's ready.",
+      onChange = function() MF:ApplyCastBinding() end },
     { kind = "bind", label = "Put your best lure on", action = "CLICK TheFishingLogLureButton:LeftButton",
       tip = "The same as the board's lure button: the best lure in your bags, on your pole." },
     { kind = "bind", label = "Open the lure menu", action = "THEFISHINGLOG_LUREMENU",
       tip = "Pick which lure to use. It can't open during a fight." },
+    { kind = "bind", label = "Change into or out of your fishing outfit", action = "THEFISHINGLOG_OUTFIT",
+      desc = "Build the outfit in Journal > Tacklebox.",
+      tip = "One press changes you into your fishing outfit, the next changes you back. Not in a fight: the game doesn't let gear change then." },
     { kind = "bind", label = "Swap fishing pole and weapon", action = "THEFISHINGLOG_POLE",
       tip = "Works in combat too: the key presses the swap button." },
     { kind = "head", text = "Windows" },
@@ -361,7 +382,13 @@ local function Kind(it) return it.kind or "switch" end
 
 function S:Get(it)
     if it.get then return it.get() end
-    if it.action then return (GetBindingKey and GetBindingKey(it.action)) or "" end
+    if it.action then
+        if not GetBindingKey then return "" end
+        -- Shown as the key you pressed, not the number-pad twin bound beside it
+        local first, second = GetBindingKey(it.action)
+        if second and MF:NumpadTwin(second) == first then return second end
+        return first or ""
+    end
     return DB()[it.key]
 end
 
@@ -383,10 +410,24 @@ function S:Bind(it, key)
         if before and before ~= "" and before ~= it.action then
             MF:Print(("%s did \"%s\" before; now it's %s."):format(S.KeyText(key), ActionName(before), it.label))
         end
-        if not SetBinding(key, it.action) then
+        -- A click binding ("CLICK Button:LeftButton") goes through the game's own call for one;
+        -- SetBinding can turn those down
+        local button, mouse = it.action:match("^CLICK ([^:]+):(.+)$")
+        local done
+        if button and SetBindingClick then done = SetBindingClick(key, button, mouse) end
+        if not done then done = SetBinding(key, it.action) end
+        if not done then
             for _, k in ipairs(old) do SetBinding(k, it.action) end
             MF:Print(("The game won't bind %s."):format(S.KeyText(key)))
             return false
+        end
+        -- The number pad sends this key with Num Lock off: bind its twin too, so the key
+        -- keeps working when Num Lock comes back on. Never over another action's key.
+        local twin = MF:NumpadTwin(key)
+        local taken = twin and GetBindingAction(twin)
+        if twin and (not taken or taken == "" or taken == it.action) then
+            if button and SetBindingClick then SetBindingClick(twin, button, mouse)
+            else SetBinding(twin, it.action) end
         end
     end
     SaveBindings(GetCurrentBindingSet())
@@ -823,6 +864,12 @@ function MakeRow(kind)
         b:SetScript("OnKeyDown", function(self, key) S:Pressed(self, key) end)
         b:SetScript("OnMouseWheel", function(self, delta) S:Pressed(self, delta > 0 and "MOUSEWHEELUP" or "MOUSEWHEELDOWN") end)
         b:SetScript("OnHide", function(self) if S.listening == self then S:StopListening() end end)
+        -- Setting those two scripts switches the keyboard and wheel on by themselves: every key
+        -- button would then hold the whole keyboard (Escape too) while the page shows, and a press
+        -- would land on whichever one the game picked. Only the one listening takes them.
+        b:EnableKeyboard(false)
+        b:EnableMouseWheel(false)
+        if b.SetPropagateKeyboardInput then pcall(b.SetPropagateKeyboardInput, b, true) end
         b:HookScript("OnEnter", function(self)
             row.hl:Show()
             GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
@@ -1101,6 +1148,38 @@ function S:PressReset()
     MF:Print(("%s settings are back as they came."):format(page.title))
     self:Refresh(true)
 end
+
+-- Keys bound before the number-pad twin existed (Down Arrow pressed with Num Lock off) get
+-- their twin once, at login, so they survive Num Lock coming back on without a rebind.
+-- Never over another action's key.
+function S:AddNumpadTwins()
+    if InCombatLockdown() or not (GetBindingKey and GetBindingAction and SetBinding) then return end
+    local changed = false
+    for _, page in ipairs(PAGES) do
+        for _, it in ipairs(page.items) do
+            if it.kind == "bind" and it.action then
+                local keys = { GetBindingKey(it.action) }
+                local has = {}
+                for _, k in ipairs(keys) do has[k] = true end
+                for _, k in ipairs(keys) do
+                    local twin = MF:NumpadTwin(k)
+                    local taken = twin and not has[twin] and GetBindingAction(twin)
+                    if twin and not has[twin] and (not taken or taken == "") then
+                        local button, mouse = it.action:match("^CLICK ([^:]+):(.+)$")
+                        if button and SetBindingClick then SetBindingClick(twin, button, mouse)
+                        else SetBinding(twin, it.action) end
+                        has[twin], changed = true, true
+                    end
+                end
+            end
+        end
+    end
+    if changed and SaveBindings and GetCurrentBindingSet then SaveBindings(GetCurrentBindingSet()) end
+    return changed
+end
+MF:On("TFL_LOGIN", function()
+    if C_Timer then C_Timer.After(2, function() S:AddNumpadTwins() end) end
+end)
 
 function S:Toggle(key)
     if self.frame and self.frame:IsShown() and not key then self.frame:Hide() return end

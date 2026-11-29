@@ -301,6 +301,11 @@ MF:OnTick(function(self)
     end
 end)
 
+-- A fishing pole you're carrying, if there is one (its link)
+function MF:PoleInBags()
+    return FindPoleInBags()
+end
+
 function MF:EquipPole()
     if self.outfitChanging then self:Print("Finish the outfit change first.") return end
     self.outfitSuppressPoleReturn = nil
@@ -758,6 +763,21 @@ local function EquipBonus(word)
 end
 
 MF:On("PLAYER_EQUIPMENT_CHANGED", function() gearDirty = true end)
+
+-- One item's own fishing bonus ("Equip: Fishing +20"), read the way the gear bonus above is,
+-- for pages that list pieces of gear. Remembered per link: an item's tooltip doesn't change.
+local itemBonus = {}
+function MF:ItemFishingBonus(link)
+    if type(link) ~= "string" or link == "" then return 0 end
+    if itemBonus[link] then return itemBonus[link] end
+    local must = (ITEM_SPELL_TRIGGER_ONEQUIP or "Equip:"):gsub("%%s", ""):gsub("%s+$", "")
+    local lines = self:TooltipTextLines(C_TooltipInfo and C_TooltipInfo.GetHyperlink, link)
+        or DrawnLines(function(t) t:SetHyperlink(link) end)
+    if not lines then return 0 end -- not cached yet: ask again later
+    local n = FirstMatch(lines, SkillWord(), must)
+    itemBonus[link] = n
+    return n
+end
 MF:On("TFL_LOGIN", function() auraDirty = true end)
 MF:On("TFL_LOGIN", function() gearDirty = true end)
 
@@ -950,6 +970,24 @@ function MF:CastBinding()
     return key ~= "" and key or nil
 end
 
+-- With Num Lock off the number pad sends the keys printed under its numbers: Num Pad 2
+-- arrives as Down Arrow, 3 as Page Down and so on. A key bound that way stops working the
+-- moment Num Lock comes back on (a reload can do it), so a key the number pad also sends
+-- is bound with its number-pad twin too. One way only: binding Num Pad 2 never takes Down
+-- Arrow, which moves you backwards.
+local NUMPAD_TWIN = {
+    INSERT = "NUMPAD0", END = "NUMPAD1", DOWN = "NUMPAD2", PAGEDOWN = "NUMPAD3",
+    LEFT = "NUMPAD4", RIGHT = "NUMPAD6", HOME = "NUMPAD7", UP = "NUMPAD8",
+    PAGEUP = "NUMPAD9", DELETE = "NUMPADDECIMAL",
+}
+function MF:NumpadTwin(key)
+    if type(key) ~= "string" then return nil end
+    local prefix, base = key:match("^(.*%-)([^%-]+)$")
+    if not base then prefix, base = "", key end
+    local twin = NUMPAD_TWIN[base]
+    return twin and (prefix .. twin) or nil
+end
+
 -- What people actually call the buttons
 --
 -- The game calls right mouse BUTTON2 and so does this command, but nobody
@@ -1098,6 +1136,7 @@ end
 local INTERACT = "INTERACTTARGET"
 local pendingUntil, pendingGUID, pendingSerial = -math.huge, nil, 0
 local guardButton
+local onePole, oneLure -- one button: the press that puts the pole on, and the one for a lure
 
 local function Public(value)
     return not issecretvalue or not issecretvalue(value)
@@ -1171,6 +1210,31 @@ local SOFT_TARGET = {
 }
 local saved -- the player's own values, while ours are in place
 
+local function Same(a, b)
+    if a == nil or b == nil or MF:IsSecret(a) or MF:IsSecret(b) then return false end
+    local na, nb = tonumber(a), tonumber(b)
+    if na and nb then return na == nb end
+    return tostring(a) == tostring(b)
+end
+
+-- What we last handed back: { [cvar] = the player's value }. Another fishing
+-- addon (Better Fishing does this) that borrowed the interact key while ours
+-- was already on remembers our "on" as the player's, and puts it back after
+-- we've put theirs back, leaving the Interact Key switched on. For a few
+-- seconds after the cast, a setting turned back to our value goes back to
+-- the player's again.
+local handedBack
+local readBack = {} -- what each setting read as just after we wrote it (a client may clamp it)
+local function Recheck()
+    if not handedBack or saved or InCombatLockdown() or MF:IsCasting() then return end
+    for cvar, theirs in pairs(handedBack) do
+        local now = GetCVar(cvar)
+        if Same(now, SOFT_TARGET[cvar]) and not Same(theirs, SOFT_TARGET[cvar]) then
+            pcall(SetCVar, cvar, theirs)
+        end
+    end
+end
+
 local function SoftTarget(on)
     -- These CVars are protected in combat on the Forever beta. pcall does
     -- not prevent ADDON_BLOCKED reports: do not attempt the write at all.
@@ -1178,6 +1242,7 @@ local function SoftTarget(on)
     saved = saved or (MF.db and MF.db.softTargetRestore)
     if on then
         if saved then return end
+        handedBack = nil
         saved = {}
         MF.db.softTargetRestore = saved
         for cvar, value in pairs(SOFT_TARGET) do
@@ -1185,21 +1250,47 @@ local function SoftTarget(on)
             if cvar == "SoftTargetInteract" then
                 current = MF:TakeBobberInteractRestore(current) or current
             end
-            saved[cvar] = current
-            pcall(SetCVar, cvar, value)
+            -- Already ours (the player's own, or another addon's borrow):
+            -- nothing to borrow, so nothing of ours to put back later.
+            if not Same(current, value) and not MF:IsSecret(current) then
+                saved[cvar] = current
+                pcall(SetCVar, cvar, value)
+                readBack[cvar] = GetCVar(cvar)
+            end
         end
         return
     end
     if not saved then return end
+    local back = {}
     for cvar in pairs(SOFT_TARGET) do
-        local value = saved[cvar]
-        if value ~= nil then
-            local ok, result = pcall(SetCVar, cvar, value)
-            if ok and result ~= false then saved[cvar] = nil end
+        local old = saved[cvar]
+        if old ~= nil then
+            local now = GetCVar(cvar)
+            local ours = readBack[cvar]
+            if ours == nil or MF:IsSecret(ours) then ours = SOFT_TARGET[cvar] end
+            if not MF:IsSecret(now) and not Same(now, ours) and not Same(now, SOFT_TARGET[cvar]) then
+                -- Changed while the line was out, by the player or another
+                -- addon: theirs now, and putting the old one back would undo it.
+                saved[cvar] = nil
+            else
+                local ok, result = pcall(SetCVar, cvar, old)
+                if ok and result ~= false then
+                    saved[cvar], readBack[cvar] = nil, nil
+                    back[cvar] = old
+                end
+            end
         end
     end
     if not next(saved) then saved, MF.db.softTargetRestore = nil, nil end
+    if next(back) then
+        handedBack = back
+        if C_Timer then
+            for _, delay in ipairs({ 1, 3, 6 }) do C_Timer.After(delay, Recheck) end
+            C_Timer.After(6.5, function() if handedBack == back then handedBack = nil end end)
+        end
+    end
 end
+MF.SoftTargetForTests = SoftTarget
 
 ------------------------------------------------------------------------
 -- Hearing the bite
@@ -1391,7 +1482,11 @@ function MF:ApplyCastBinding(fishing)
     -- button entirely rather than the two of us trading it mid-cast.
     if key == MOUSE and self:Yielded("casting.doubleRightClick") then key = nil end
     if key and key ~= MOUSE and self:Yielded("fishing.oneButton") then key = nil end
-    local ours = key ~= nil and self:HasFishingPole()
+    -- One button: a step before the cast. Right-click never takes up the pole: a double
+    -- right-click in a city isn't asking to fish.
+    local step = key and self:OneButtonStep(fishing)
+    if step == "pole" and key == MOUSE then step = nil end
+    local ours = key ~= nil and (self:HasFishingPole() or step == "pole")
 
     -- SoftTarget handles its own combat guard and retains pending restores.
     -- PLAYER_REGEN_ENABLED retries once protected CVar writes are permitted.
@@ -1413,6 +1508,20 @@ function MF:ApplyCastBinding(fishing)
     -- A key the game doesn't recognise is the player's typo, not an error -
     -- but it has to come back as a failure, because the binding silently
     -- not happening is exactly what it looks like from the player's side.
+    local target = step == "pole" and onePole or step == "lure" and oneLure or step == "busy" and guardButton
+    local function Bind(k)
+        if step then return target and pcall(SetOverrideBindingClick, binder, true, k, target:GetName()) and Bound(k) end
+        return self:BindCastKey(k, fishing, button)
+    end
+    local ok = Bind(key)
+    -- The number pad's twin of the key, so it casts whichever way Num Lock is
+    local twin = ok and self:NumpadTwin(key)
+    if twin then Bind(twin) end
+    return ok
+end
+
+-- One key's override for the cast key, as things stand (a cast pending, the line out, or not)
+function MF:BindCastKey(key, fishing, button)
     if self:CastPending() or (fishing and self:ReelNPCRisk()) then
         return guardButton and pcall(SetOverrideBindingClick, binder, true, key,
             guardButton:GetName()) and Bound(key)
@@ -1442,28 +1551,83 @@ function MF:SetupCastBinding(parent)
     b:SetScript("PreClick", function(self, _, down)
         if InCombatLockdown() then return end
         -- Both edges reach PreClick. Count only the edge WoW uses for the action.
-        if down ~= CastOnKeyDown() then
+        if down ~= CastOnKeyDown() or MF:CastPending() then
             self:SetAttribute("type", nil)
             return
         end
-        if MF:CastPending() then
-            self:SetAttribute("type", nil)
-            return
-        end
-        if mousePress or not MF:CastDouble() then
-            self:SetAttribute("type", "spell")
-            return
-        end
-        local now = GetTime()
-        if now - armedAt <= DOUBLE_WINDOW then
-            armedAt = -math.huge
-            self:SetAttribute("type", "spell")
+        self:SetAttribute("type", MF:CastPressCounts(down) and "spell" or nil)
+    end)
+    MF.castBindButton = b
+
+    -- One button. The same key, with no pole in hand, puts the pole on (equipping isn't
+    -- protected out of combat, so a plain button does it); with no lure on the pole, it
+    -- puts your best lure on. Each counts presses like casting does.
+    onePole = CreateFrame("Button", "TheFishingLogOneButtonPole", parent)
+    onePole:RegisterForClicks("AnyDown", "AnyUp")
+    onePole:SetScript("OnClick", function(_, _, down)
+        if InCombatLockdown() or not MF:CastPressCounts(down) then return end
+        -- A fishing outfit with a pole in it: the whole outfit, not just the pole
+        if MF.FishingOutfitHasPole and MF:FishingOutfitHasPole() and not MF.outfitChanging then
+            MF:ApplyFishingOutfit(false)
         else
-            armedAt = now
+            MF:EquipPole()
+        end
+    end)
+    oneLure = CreateFrame("Button", "TheFishingLogOneButtonLure", parent, "SecureActionButtonTemplate")
+    oneLure:RegisterForClicks("AnyDown", "AnyUp")
+    oneLure:SetScript("PreClick", function(self, _, down)
+        if InCombatLockdown() then return end
+        local lure = MF:CastPressCounts(down) and MF:BestLure()
+        if lure then
+            MF.oneLurePressedAt = GetTime() -- its cast succeeding, below, is the lure going on
+            self:SetAttribute("type", "macro")
+            self:SetAttribute("macrotext", ("/use item:%d\n/use 16"):format(lure))
+        else
             self:SetAttribute("type", nil)
         end
     end)
-    MF.castBindButton = b
+    MF.onePoleButton, MF.oneLureButton = onePole, oneLure
+end
+
+-- Whether this edge of a cast-key press acts: only the edge the game uses for actions,
+-- and with Double-press on, only the second press of two. A right-click double has been
+-- counted already by the time it gets here.
+function MF:CastPressCounts(down)
+    if down ~= CastOnKeyDown() then return false end
+    if mousePress or not self:CastDouble() then return true end
+    local now = GetTime()
+    if now - armedAt <= DOUBLE_WINDOW then
+        armedAt = -math.huge
+        return true
+    end
+    armedAt = now
+    return false
+end
+
+-- One button: what the cast key's next press should do before it casts, or nil to cast
+-- (or land the fish) as usual.
+--   "pole"  no pole in hand, and one in your bags
+--   "lure"  the pole has no lure on it, the line isn't out, and you have a lure (or the hat)
+--   "busy"  something else is being cast, like the lure going on: the press waits
+function MF:OneButtonStep(fishing)
+    local s = self.db and self.db.settings
+    -- Bindings can't change in a fight, so there's nothing to work out
+    if not (s and s.oneButton) or InCombatLockdown() then return nil end
+    if UnitCastingInfo then
+        local ok, name = pcall(UnitCastingInfo, "player")
+        if ok and (not Public(name) or name) then return "busy" end
+    end
+    if not self:HasFishingPole() then
+        -- (while the outfit's going on, the press waits)
+        if self.outfitChanging then return "busy" end
+        if s.oneButtonPole and self:PoleInBags() then return "pole" end
+        return nil
+    end
+    if fishing or not s.oneButtonLure or self:CastPending() then return nil end
+    if self:LureTimeLeft() or not self:BestLure() then return nil end
+    -- The lure just went on, and the game hasn't said so yet: cast, rather than put on another
+    if GetTime() - (self.oneLureAt or -math.huge) < 3 then return nil end
+    return "lure"
 end
 
 -- Nothing is bound to right-click until we've seen the second click of a
@@ -1529,7 +1693,10 @@ MF:On("GLOBAL_MOUSE_DOWN", function(self, button)
         pcall(SetOverrideBinding, binder, true, MOUSE, INTERACT)
     else
         local key = recast and "SHIFT-BUTTON2" or MOUSE
-        pcall(SetOverrideBindingClick, binder, true, key, self.castBindButton:GetName())
+        -- One button: the double right-click puts a lure on first, or waits while one goes on
+        local step = not recast and self:OneButtonStep(false)
+        local target = step == "lure" and oneLure or step == "busy" and guardButton or self.castBindButton
+        pcall(SetOverrideBindingClick, binder, true, key, target:GetName())
     end
     C_Timer.After(press.keyDown and HOLD_DOWN or HOLD_UP, function() ReleaseMouse(press) end)
 end)
@@ -1568,10 +1735,11 @@ function MF:RecheckCastBinding()
         recheckAt = nil
         if InCombatLockdown() or not self.castBindButton then return end
         local key = self:CastBinding()
-        if not key or key == MOUSE or not self:HasFishingPole() then return end
+        if not key or key == MOUSE then return end
+        if not self:HasFishingPole() and self:OneButtonStep() ~= "pole" then return end
         local ok, action = pcall(GetBindingAction, key, true)
         action = ok and type(action) == "string" and action or ""
-        if action == INTERACT or action:find("TheFishingLogCast", 1, true) then return end
+        if action == INTERACT or action:find("TheFishingLog", 1, true) then return end
         self:ApplyCastBinding()
     end)
 end
@@ -1586,6 +1754,28 @@ MF:On("PLAYER_REGEN_ENABLED", function(self)
     self:ApplyCastBinding()
 end)
 MF:OnUnit("UNIT_INVENTORY_CHANGED", "player", function(self) self:ApplyCastBinding() end)
+-- One button's steps change with your bags (a pole or lure arriving) and with a lure's cast
+-- starting and ending
+local function OneButtonCheck(self)
+    if self.db and self.db.settings.oneButton and not self:IsCasting() then self:ApplyCastBinding() end
+end
+MF:On("BAG_UPDATE_DELAYED", OneButtonCheck)
+for _, event in ipairs({ "UNIT_SPELLCAST_START", "UNIT_SPELLCAST_STOP", "UNIT_SPELLCAST_FAILED",
+    "UNIT_SPELLCAST_INTERRUPTED", "UNIT_SPELLCAST_SUCCEEDED" }) do
+    MF:OnUnit(event, "player", function(self)
+        if InCombatLockdown() then return end
+        -- Our lure just finished going on. The pole's lure can take a moment to show, so
+        -- look again half a second on, and don't offer another lure in between.
+        if event == "UNIT_SPELLCAST_SUCCEEDED"
+            and GetTime() - (self.oneLurePressedAt or -math.huge) < 6 then
+            self.oneLurePressedAt, self.oneLureAt = nil, GetTime()
+        end
+        if C_Timer then
+            C_Timer.After(0, function() OneButtonCheck(self) end)
+            C_Timer.After(0.5, function() OneButtonCheck(self) end)
+        else OneButtonCheck(self) end
+    end)
+end
 MF:On("TFL_FISHING_CAST", function(self)
     pendingUntil, pendingGUID = -math.huge, nil
     pendingSerial = pendingSerial + 1

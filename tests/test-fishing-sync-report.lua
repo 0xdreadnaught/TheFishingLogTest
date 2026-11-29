@@ -146,7 +146,7 @@ end)
 test("expired incoming transfers finish as incomplete",function()
     local c=Client()
     c:Fire("CHAT_MSG_ADDON","FishingLogTest","P~8~1~2~LIVE2~1~?~RBOOK~a1,1001,9","WHISPER","Peer")
-    finish(c,121);assert(c:ActiveSyncReport(),"partial transfer was reported complete")
+    finish(c,301);assert(c:ActiveSyncReport(),"partial transfer was reported complete")
     for _=1,60 do c.pruneTransfers(c) end
     finish(c)
     local r=c:SyncHistory()[1]
@@ -166,7 +166,7 @@ end)
 test("a missing first fragment from a known peer is also reported incomplete",function()
     local c=Client();receive(c,"Peer","RACK1~1~1~1~1.1.4")
     c:Fire("CHAT_MSG_ADDON","FishingLogTest","P~8~2~2~unknown tail","WHISPER","Peer")
-    F.advance(121)
+    F.advance(301)
     for _=1,60 do c.pruneTransfers(c) end
     finish(c)
     assert(c:SyncHistory()[1].peers.peer.errors==1 and c:SyncHistory()[1].state=="Partial")

@@ -18,6 +18,7 @@ MF.WORLD_KEYS = {
     "spots", "spotFormat", "spotNames", "spotWhere", "struckSweep", "junkPurge",
     "quarantinedSpotMaps", "quarantinedSpotNames", "quarantinedSpotPositions", "mapDump",
     "anglersSeen", "factions",
+    "anglerTips", -- (1.1.6) anglers other anglers told us about: names to whisper, so they belong to one world
     "notices", "cancelledNotices", "hiddenHosts", "champions",
     "bounties", "bountyBoard", "bountySeen",
     "poolAtlas", "poolTidy", "frenzyDiscoveries",
@@ -30,6 +31,7 @@ MF.WORLD_KEYS = {
 MF.ACCOUNT_KEYS = {
     "settings", "world", "worlds", "freshStart", "launchReset", "clearLaunchMacros", "lastSeen", "lastVersion",
     "debug", "welcomed", "invitesOpenDefault", "macroNoticeShown", "castClashTold", "whisperRealm",
+    "quietStartNoted", -- (1.1.6) the "you've heard from few anglers" line has been shown once
     "legacy", "legacyClaimedBy", "fishNames", "catchTrace", "peers",
     "profile", "records", "history", "caughtIn", "gear", -- pre-0.6.4 account-wide log, moved to legacy on load
     "musicVolumeRestore", "softTargetRestore", "sfxVolumeRestore", "soundRestore", "bobberCVarRestore",

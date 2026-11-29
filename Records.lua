@@ -151,30 +151,45 @@ local function Better(old, w, t)
     return not old or w > old.w or (w == old.w and t < old.t)
 end
 
+-- Records turned away, by why, for /tfl diag: each is dropped without a
+-- word, so a record one angler can see and another never gets has nothing
+-- else to explain it. The last one turned away is kept as an example.
+MF.recordRefusals = {}
+local function Refuse(self, why, holder, itemID, w, t)
+    self.recordRefusals[why] = (self.recordRefusals[why] or 0) + 1
+    self.lastRecordRefusal = { why = why, holder = holder, id = itemID, w = w,
+        ahead = type(t) == "number" and t - GetServerTime() or nil }
+end
+
 -- Returns changedAllTime, changedThisSeason, previous all-time record.
 function MF:MergeRecord(key, mapID, itemID, w, holder, t, spec)
     itemID, w, t, mapID = tonumber(itemID), tonumber(w), tonumber(t), tonumber(mapID)
-    if not self:IsSpotKey(key) or not itemID or not w or not t then return end
+    if not self:IsSpotKey(key) or not itemID or not w or not t then return Refuse(self, "malformed", holder, itemID, w, t) end
     if #key>80 or itemID~=itemID or itemID<1 or itemID>2147483647 or itemID~=math.floor(itemID)
         or w~=w or t~=t or t<0 or t==math.huge or t~=math.floor(t)
-        or (mapID and (mapID~=mapID or mapID<0 or mapID>2147483647 or mapID~=math.floor(mapID))) then return end
-    if type(holder)~="string" or holder=="" or #holder>100 or holder:find("[%c|~]") then return end
-    if w <= 0 or w > self:MaxWeight(itemID) or t > GetServerTime() + 300 then return end
+        or (mapID and (mapID~=mapID or mapID<0 or mapID>2147483647 or mapID~=math.floor(mapID))) then
+        return Refuse(self, "malformed", holder, itemID, w, t)
+    end
+    if type(holder)~="string" or holder=="" or #holder>100 or holder:find("[%c|~]") then
+        return Refuse(self, "malformed", holder, itemID, w, t)
+    end
+    if w <= 0 or w > self:MaxWeight(itemID) then return Refuse(self, "too heavy for the fish", holder, itemID, w, t) end
+    if t > GetServerTime() + 300 then return Refuse(self, "caught in the future", holder, itemID, w, t) end
     -- Nothing caught before the wipe survives it. This is what makes the
     -- fresh start hold: a client that never updated will go on shouting its
     -- beta records into the new realm, and every client that did update will
     -- quietly drop them. No coordination, no catching up, and one angler who
     -- missed the patch can't re-seed a leaderboard full of ghosts.
     local fresh = self.FRESH_START
-    if GetServerTime() >= fresh and t < fresh then return end
+    if GetServerTime() >= fresh and t < fresh then return Refuse(self, "caught before the fresh start", holder, itemID, w, t) end
     -- Cloth, potions and cloaks are not fish and never were. Refusing them
     -- here is what makes clearing out the old ones stick: otherwise the next
     -- record book round the realm hands them all straight back.
-    if self:IsKnownJunk(itemID) then return end
-    if self:IsStruckRecord(itemID, w, t) then return end
+    if self:IsKnownJunk(itemID) then return Refuse(self, "junk", holder, itemID, w, t) end
+    if self:IsStruckRecord(itemID, w, t) then return Refuse(self, "struck", holder, itemID, w, t) end
     -- Caught after the holder's version stopped counting (Eligibility.lua).
     -- Records from before then stand.
-    if not self:AnglerCounts(holder, t) then return end
+    if not self:AnglerCounts(holder, t) then return Refuse(self, "holder's version no longer counts", holder, itemID, w, t) end
     self:NoteSpotLabelEvidence(holder,t)
 
     local s = self:Spot(key, true, mapID)
@@ -447,6 +462,31 @@ function MF.handlers.REC2(self, sender, key, mapID, itemID, weight, holder, t, s
 end
 
 ------------------------------------------------------------------------
+-- A grid spot's key ("1434@45,67", a water the game has no name for) holds
+-- a comma, and a comma is what separates a packed record's fields: the
+-- receiver read "1434@45", found no such spot, and the record was lost
+-- without a word. On the wire the comma is a colon; read back, it's a comma
+-- again. A client before 1.1.6 drops the colon form, as it always lost these.
+local function WireKey(key)
+    return (tostring(key):gsub("^(%d+@%d+),(%d+)$", "%1:%2"))
+end
+local function KeyFromWire(key)
+    if type(key) ~= "string" then return key end
+    return (key:gsub("^(%d+@%d+):(%d+)$", "%1,%2"))
+end
+MF.WireSpotKey, MF.SpotKeyFromWire = WireKey, KeyFromWire
+
+-- A packed record split on its commas, the spot key first. A client before
+-- 1.1.6 still writes a grid key with its comma, and "1434@45" is never a key
+-- of its own, so when the first field is one of those the next field is the
+-- rest of it. That reads the old form right, rather than losing the record.
+local function SplitPacked(text)
+    local key, rest = text:match("^(%d+@%d+,%d+),(.*)$")
+    if key then return key, strsplit(",", rest) end
+    return strsplit(",", text)
+end
+MF.SplitPackedRecord = SplitPacked
+
 -- Packed sync (RSYNC2): answers to RREQ2, and our own records at login
 ------------------------------------------------------------------------
 
@@ -457,7 +497,7 @@ local function PackEntries(self, list, mapID)
         local name = self:SpotNameForWire(e.key)
         local px, py = PackPos(self,e.key,mapID)
         entries[#entries + 1] = ("%s,%d,%s,%s,%d,%d,%s,%s,%s,%s"):format(
-            e.key, e.id, self:EncodeWeight(e.rec.w), e.rec.h, e.rec.t, e.rec.s and 1 or 0,
+            WireKey(e.key), e.id, self:EncodeWeight(e.rec.w), e.rec.h, e.rec.t, e.rec.s and 1 or 0,
             name, px, py, self:FactionOf(e.rec.h) or "")
     end
     return table.concat(entries, ";")
@@ -491,7 +531,9 @@ end
 
 local function MergePacked(self, mapID, packed)
     for entry in (packed or ""):gmatch("[^;]+") do
-        local key, id, w, holder, t, spec, name, px, py, faction = strsplit(",", entry)
+        local key, id, w, holder, t, spec, name, px, py, faction = SplitPacked(entry)
+        key = KeyFromWire(key)
+        if not self:IsSpotKey(key) then Refuse(self, "spot key unreadable", nil, nil, nil, nil) end
         if self:IsSpotKey(key) then
             self:RememberSpotName(key, name)
             UnpackPos(self, key, mapID, px, py)
@@ -559,7 +601,7 @@ local function PackBook(self, list)
     for _, e in ipairs(list) do
         local name = self:SpotNameForWire(e.key)
         local px, py = PackPos(self,e.key,e.mapID)
-        out[#out + 1] = ("%s,%d,%s,%s,%d,%d,%d,%s,%s,%s,%s"):format(e.key, e.id,
+        out[#out + 1] = ("%s,%d,%s,%s,%d,%d,%d,%s,%s,%s,%s"):format(WireKey(e.key), e.id,
             self:EncodeWeight(e.w), e.h, e.t, e.s and 1 or 0, e.mapID, name, px, py,
             self:FactionOf(e.h) or "")
     end
@@ -729,7 +771,11 @@ end
 local askedBack = {}
 local bountySharedAt = {}
 local bookSentAt = {}          -- angler key -> when we last whispered them a book
-local BOOK_REPLY_COOLDOWN = 120
+-- Fifteen minutes, as long as we wait before asking anyone again: since
+-- 1.1.5 several anglers ask every few minutes, and a book every two minutes
+-- to each of them kept the send queue hundreds long.
+local BOOK_REPLY_COOLDOWN = 900
+function MF:ForgetBooksSent() bookSentAt = {} end -- for the tests
 local manualBookRequests = {}
 local rosterRequestedAt = -math.huge
 -- The scan's reply is printed to chat by the game, and hidden by the filter
@@ -742,6 +788,7 @@ local ROSTER_WAIT, ROSTER_TAIL = 60, 3
 local rosterAnsweredAt = -math.huge
 local rosterContacted = {}
 local rosterBudget = 0
+local AskPeer -- below, with the scan
 local rosterSeen, rosterAsked, rosterAnswered = {}, {}, {}
 local REPLIES_SINCE = "1.0.8" -- the first version whose whispers arrive cross-realm
 local confirmedPeers = {}
@@ -768,21 +815,57 @@ end
 
 function MF:QuietSyncSummary()
     if not self.db.settings.channel then return "discovery disabled in Options" end
-    if GetChannelName(self.CHANNEL) <= 0 then
+    if not self:InDiscoveryChannel() then
         return self:DiscoveryJoinStatus()
     end
     if type(ListChannelByName) ~= "function" then return "roster lookup unavailable" end
+    if MF:RosterBlocked() then return "roster lookup refused by the game; trying again in half an hour" end
     if rosterRequestedAt == -math.huge then return "discovery channel joined; scan not started" end
     return ("%d roster names, %d peers asked, %d answered (%ds ago)"):format(
         self.Count(rosterSeen), self.Count(rosterAsked), self.Count(rosterAnswered),
         math.floor(GetTime() - rosterRequestedAt))
 end
 
+-- The game sometimes makes the channel list off-limits to addons: in
+-- combat, while chat is locked down (raids and keys), and at other moments
+-- it doesn't announce. Asking then is an ADDON_ACTION_BLOCKED error on the
+-- player's screen, so the moments we can see are skipped, and once the game
+-- has refused us anyway the scan rests for half an hour before trying again.
+local BLOCKED_REST = 1800
+local rosterBlockedAt = -math.huge
+local function RosterLocked()
+    if GetTime() - rosterBlockedAt < BLOCKED_REST or InCombatLockdown() then return true end
+    local chat = C_ChatInfo and C_ChatInfo.InChatMessagingLockdown
+    if chat then
+        local ok, locked = pcall(chat)
+        if ok and locked then return true end
+    end
+    local restricted = C_RestrictedActions and C_RestrictedActions.IsAddOnRestrictionActive
+    local kind = Enum and Enum.AddOnRestrictionType and Enum.AddOnRestrictionType.Chat
+    if restricted and kind then
+        local ok, active = pcall(restricted, kind)
+        if ok and active == true then return true end
+    end
+    return false
+end
+local function NoteBlocked(_, addon, func)
+    if addon == (MF.ADDON or "TheFishingLog") and type(func) == "string" and (func:find("ListChannelByName", 1, true)
+        or func:find("SetSelectedDisplayChannel", 1, true) or func:find("GetChannelRosterInfo", 1, true)) then
+        rosterBlockedAt = GetTime()
+    end
+end
+MF:On("ADDON_ACTION_BLOCKED", NoteBlocked)
+MF:On("ADDON_ACTION_FORBIDDEN", NoteBlocked)
+function MF:RosterBlocked(reset)
+    if reset then rosterBlockedAt = -math.huge end -- for the tests
+    return GetTime() - rosterBlockedAt < BLOCKED_REST
+end
+
 local function RequestRoster(self)
     local now = GetTime()
     if self.CUSTOM_CHANNEL_SUPPORTED or not self.db.settings.channel
-        or type(ListChannelByName) ~= "function" or GetChannelName(self.CHANNEL) <= 0
-        or now - rosterRequestedAt < 60 then return false end
+        or type(ListChannelByName) ~= "function" or not self:InDiscoveryChannel()
+        or now - rosterRequestedAt < 60 or RosterLocked() then return false end
     rosterRequestedAt, rosterBudget, rosterAnsweredAt = now, 4, -math.huge
     rosterSeen, rosterAsked, rosterAnswered = {}, {}, {}
     MF.rosterAskedNames = {}
@@ -791,7 +874,7 @@ local function RequestRoster(self)
     return true
 end
 
-MF:On("TFL_ROSTER_SYNC", RequestRoster)
+MF:On("TFL_ROSTER_SYNC", function(self) MF.DiscoverAnglers(self) end)
 
 -- Whether a channel list arriving now is the answer to our scan.
 local function RosterReplyExpected()
@@ -806,13 +889,18 @@ MF.RosterReplyExpected = RosterReplyExpected
 -- while a reply is expected that counts as ours rather than leaking.
 local function OurChannel(self, channel, index, base)
     local id = GetChannelName(self.CHANNEL)
-    if type(id) ~= "number" or id <= 0 then return false end
+    if type(id) ~= "number" then id = 0 end
+    -- Number 0 while the server says we're in: only the name can tell.
+    if id <= 0 and not self:InDiscoveryChannel() then return false end
     local ok, ours = pcall(function()
         if issecretvalue and (issecretvalue(channel) or issecretvalue(base) or issecretvalue(index)) then
             return "secret"
         end
-        return base == self.CHANNEL or channel == self.CHANNEL
-            or channel == id .. ". " .. self.CHANNEL or index == id
+        if base == self.CHANNEL or channel == self.CHANNEL then return true end
+        if id <= 0 then
+            return type(channel) == "string" and channel:gsub("^%d+%.%s*", "") == self.CHANNEL
+        end
+        return channel == id .. ". " .. self.CHANNEL or index == id
     end)
     if not ok or ours == "secret" then return "secret" end
     return ours
@@ -834,9 +922,301 @@ MF:On("TFL_LOGIN", function(self)
     -- Hide our request's chat output without consuming the roster event.
     addFilter("CHAT_MSG_CHANNEL_LIST", MF.RosterChatFilter)
 end)
+-- One whispered ask: their records, pools and frenzies for ours. Spaced two
+-- seconds apart within a round, and each angler at most once in fifteen minutes.
+AskPeer = function(self, peer, now)
+    rosterBudget = rosterBudget - 1
+    rosterContacted[peer.key] = now
+    askedBack[peer.key] = now
+    local scan = rosterAsked
+    C_Timer.After((4 - rosterBudget) * 2, function()
+        if scan ~= rosterAsked or self.db.settings.channel == false then return end
+        scan[peer.key] = true
+        MF.rosterAskedNames = MF.rosterAskedNames or {}
+        MF.rosterAskedNames[peer.key] = peer.name
+        self:Whisper(peer.name, "RASK", "ACK1", self:NearbyPeerMap(), self.cdb.profile.xp, self:TotalFishCaught(), self:Version())
+        self:RequestPools(self:MapID(), peer.name)
+        -- Frenzy discoveries otherwise travel only by guild and group,
+        -- so an angler outside both would never hear any.
+        self:RequestFrenzyObservations(peer.name)
+    end)
+end
+
+-- When the channel list doesn't come. On Forever the game has stopped
+-- answering ListChannelByName - no list, no error - so the scan finds no
+-- one, and sync outside your guild and group stopped: you saw yourself and
+-- your alts. So when a scan gets no answer, or can't be made, a few anglers
+-- you've heard from before are asked instead, the ones heard from most
+-- recently first, on a copy that can whisper back. Someone offline is
+-- simply no answer; the game's "no player named" line for it is hidden.
+local KNOWN_WITHIN = 14 * 86400
+function MF:AskKnownAnglers()
+    if not self.db or self.db.settings.channel == false or self.CUSTOM_CHANNEL_SUPPORTED then return 0 end
+    local now, stamp = GetTime(), time()
+    rosterBudget = 4
+    rosterSeen, rosterAsked, rosterAnswered = {}, {}, {}
+    MF.rosterAskedNames = {}
+    MF.knownRound = { at = now, asked = 0 }
+    -- Anglers we've heard from, and anglers others passed on to us, newest first.
+    local candidates = self:AnglersSeen()
+    for key, t in pairs(self.db.anglerTips or {}) do
+        if not self.db.anglersSeen[key] then
+            candidates[#candidates + 1] = { key = key, name = t.name, at = t.at or 0, version = t.version }
+        end
+    end
+    table.sort(candidates, function(x, y) return x.at > y.at end)
+    for _, a in ipairs(candidates) do
+        if rosterBudget <= 0 then break end
+        if stamp - (a.at or 0) <= KNOWN_WITHIN and not self:IsMe(a.name)
+            and not (a.version and self:VersionNewer(REPLIES_SINCE, a.version))
+            and now - (rosterContacted[a.key] or -math.huge) >= BOOK_COOLDOWN then
+            AskPeer(self, { key = a.key, name = a.name }, now)
+            MF.knownRound.asked = MF.knownRound.asked + 1
+        end
+    end
+    return MF.knownRound.asked
+end
+
+------------------------------------------------------------------------
+-- Passing anglers on
+--
+-- On Forever the channel that should say who's out there rarely answers, so
+-- anglers find each other by whisper, and a whisper only reaches anglers
+-- you've already heard from. A new player who has heard from nobody stays
+-- alone. So whoever asks us for a sync also gets a short list of anglers we
+-- heard from lately, and we keep the lists we're given: reach one angler and
+-- you learn a dozen more.
+--
+-- Only anglers we heard from ourselves are passed on, each with how long ago,
+-- and a name passed on keeps that age. Two clients telling each other about
+-- an angler who has quit can't keep them looking current.
+------------------------------------------------------------------------
+local LIST_MAX, LIST_WITHIN, LIST_COOLDOWN, TIPS_MAX = 12, 3 * 86400, 900, 200
+local listSentAt = {}
+MF.anglerTipsHeard = { lists = 0, names = 0, sent = 0 }
+
+local function ListName(name)
+    return type(name) == "string" and name ~= "" and #name <= 48 and not name:find("[,;~|]")
+end
+
+function MF:SendAnglerList(to)
+    local key, now = self:AnglerKey(to), GetTime()
+    if key == "" or now - (listSentAt[key] or -math.huge) < LIST_COOLDOWN or self:SendQueueBusy() then return false end
+    local stamp, rows = time(), {}
+    for _, a in ipairs(self:AnglersSeen()) do
+        if #rows >= LIST_MAX or stamp - a.at > LIST_WITHIN then break end
+        if a.key ~= key and not self:IsMe(a.name) and ListName(a.name)
+            and not (a.version and self:VersionNewer(REPLIES_SINCE, a.version)) then
+            rows[#rows + 1] = ("%s,%d,%s"):format(a.name, math.max(0, math.floor((stamp - a.at) / 60)), a.version or "")
+        end
+    end
+    if #rows == 0 then return false end
+    listSentAt[key] = now
+    MF.anglerTipsHeard.sent = MF.anglerTipsHeard.sent + 1
+    self:Whisper(to, "ALIST1", table.concat(rows, ";"))
+    return true
+end
+
+-- "First Last,minutes since heard,version;..."
+function MF.handlers.ALIST1(self, sender, rows)
+    if type(rows) ~= "string" or #rows > 2048 then return end
+    local tips, seen, stamp = self.db.anglerTips, self.db.anglersSeen, time()
+    local from, them, n = self:ShortName(sender), self:AnglerKey(sender), 0
+    for row in rows:gmatch("[^;]+") do
+        n = n + 1
+        if n > LIST_MAX then break end
+        local name, age, version = strsplit(",", row)
+        age = tonumber(age)
+        if ListName(name) and age and age >= 0 and age == math.floor(age) and age * 60 <= KNOWN_WITHIN then
+            local key = self:AnglerKey(name)
+            if key ~= "" and key ~= them and not seen[key] and not self:IsMe(name) then
+                local at = stamp - age * 60
+                if not tips[key] or (tips[key].at or 0) < at then
+                    tips[key] = { name = name, at = at, from = from,
+                        version = type(version) == "string" and version:match("^%d+%.%d+%.%d+$") or nil }
+                    MF.anglerTipsHeard.names = MF.anglerTipsHeard.names + 1
+                end
+            end
+        end
+    end
+    MF.anglerTipsHeard.lists = MF.anglerTipsHeard.lists + 1
+    -- Gone stale, or too many: the oldest go.
+    local count = 0
+    for key, t in pairs(tips) do
+        if stamp - (t.at or 0) > KNOWN_WITHIN then tips[key] = nil else count = count + 1 end
+    end
+    while count > TIPS_MAX do
+        local oldestKey, oldest
+        for key, t in pairs(tips) do
+            if not oldest or (t.at or 0) < oldest then oldestKey, oldest = key, t.at or 0 end
+        end
+        tips[oldestKey] = nil
+        count = count - 1
+    end
+end
+
+function MF:AnglerTipsCount() return self.Count(self.db.anglerTips or {}) end
+
+------------------------------------------------------------------------
+-- The member list
+--
+-- The list the game's Chat Channels window shows: everyone in the
+-- TFLAnglers channel, whatever their guild. It is a second way to ask
+-- for the same names, and on Forever the one that answers: the game no
+-- longer replies to ListChannelByName at all. The game only fetches a
+-- channel's members when that channel becomes the one selected in that
+-- window, so we select another channel and then ours, and read the list a
+-- few seconds later. Never while the window is open (it shows the selected
+-- channel) and never in combat.
+--
+-- The way to it is Overlord's, by Troma, who kindly said we could use it.
+-- This is our own code.
+------------------------------------------------------------------------
+local MEMBERS_MAX = 1500       -- names read at most
+local MEMBERS_FRESH = 1800     -- a list fetched this long ago is read without fetching again
+local MEMBERS_POLLS = { 3, 8 } -- seconds after a fetch to look for the list
+local MEMBERS_REST = 1800     -- after a fetch that brought nothing, the channel list gets its turn
+local membersFetchedAt = -math.huge
+local membersRestUntil = -math.huge
+MF.memberList = { state = "not tried yet" }
+
+local function Readable(v)
+    return v ~= nil and not (issecretvalue and issecretvalue(v))
+end
+
+-- Our channel's place in the Chat Channels list, how many members the game
+-- holds for it (0 or nil before it fetched them), and another entry to
+-- select first: a group channel with people in it, a custom one, a world one.
+local function ScanDisplay(self)
+    if type(GetChannelDisplayInfo) ~= "function" then return end
+    local size = 60
+    if type(GetNumDisplayChannels) == "function" then
+        local ok, n = pcall(GetNumDisplayChannels)
+        if ok and Readable(n) and tonumber(n) then size = math.min(tonumber(n), 60) end
+    end
+    local mine = self.CHANNEL:lower()
+    local ours, count, group, custom, world
+    for i = 1, size do
+        local ok, name, header, _, _, members, _, category = pcall(GetChannelDisplayInfo, i)
+        if ok and Readable(name) and type(name) == "string" and name ~= "" and Readable(header) and not header then
+            if name:lower() == mine then
+                ours, count = i, Readable(members) and tonumber(members) or nil
+            elseif Readable(category) then
+                if category == "CHANNEL_CATEGORY_GROUP" then
+                    if Readable(members) and (tonumber(members) or 0) > 0 then group = group or i end
+                elseif category == "CHANNEL_CATEGORY_CUSTOM" then
+                    custom = custom or i
+                elseif category == "CHANNEL_CATEGORY_WORLD" then
+                    world = world or i
+                end
+            end
+        end
+    end
+    return ours, count, group or custom or world
+end
+
+local function ReadMembers(index, count)
+    local read = C_ChatInfo and C_ChatInfo.GetChannelRosterInfo
+    if type(read) ~= "function" then return {} end
+    local names = {}
+    for k = 1, math.min(count, MEMBERS_MAX) do
+        local ok, name = pcall(read, index, k)
+        if ok and Readable(name) and type(name) == "string" and name ~= "" then names[#names + 1] = name end
+    end
+    return names
+end
+
+local function ChannelWindowOpen()
+    local frame = _G.ChannelFrame
+    if type(frame) ~= "table" or type(frame.IsShown) ~= "function" then return false end
+    local ok, shown = pcall(frame.IsShown, frame)
+    return not ok or shown == true
+end
+
+-- A round from the member list. True once it has started: if no list comes,
+-- it asks the anglers you know itself.
+local function MemberListRound(self)
+    local now = GetTime()
+    local m = MF.memberList
+    if self.CUSTOM_CHANNEL_SUPPORTED or not self.db.settings.channel or not self:InDiscoveryChannel()
+        or type(C_ChatInfo) ~= "table" or type(C_ChatInfo.GetChannelRosterInfo) ~= "function"
+        or type(SetSelectedDisplayChannel) ~= "function" or now - rosterRequestedAt < 60 then return false end
+    if now < membersRestUntil then return false end
+    if RosterLocked() or ChannelWindowOpen() then
+        m.state = "waiting: combat, chat lockdown, or the Chat Channels window is open"
+        return false
+    end
+    local index, count, other = ScanDisplay(self)
+    if not index then
+        m.state = self:ChannelSetAside() and "the server has set the channel aside"
+            or "the channel isn't in the Chat Channels list"
+        return false
+    end
+    local function Start()
+        rosterRequestedAt, rosterBudget, rosterAnsweredAt = now, 4, -math.huge
+        rosterSeen, rosterAsked, rosterAnswered = {}, {}, {}
+        MF.rosterAskedNames, MF.rosterReply = {}, nil
+    end
+    local function Use(at, n)
+        local names = ReadMembers(at, n)
+        m.state, m.at, m.names = nil, GetTime(), #names
+        rosterAnsweredAt = GetTime()
+        MF.AskFromNames(self, names, GetTime())
+    end
+    if count and count > 0 and (now - membersFetchedAt < MEMBERS_FRESH or not other) then
+        Start()
+        Use(index, count)
+        return true
+    end
+    if not other then
+        m.state = "no other channel to switch from, so the game won't fetch the list"
+        return false
+    end
+    if not (pcall(SetSelectedDisplayChannel, other) and pcall(SetSelectedDisplayChannel, index)) then
+        m.state = "the game wouldn't switch channels"
+        return false
+    end
+    Start()
+    membersFetchedAt = now
+    m.fetches = (m.fetches or 0) + 1
+    m.state = "asked the game for the list"
+    local round = rosterRequestedAt
+    for i, delay in ipairs(MEMBERS_POLLS) do
+        C_Timer.After(delay, function()
+            if rosterRequestedAt ~= round or rosterAnsweredAt >= round then return end
+            local at, n = ScanDisplay(self)
+            if at and n and n > 0 then return Use(at, n) end
+            if i == #MEMBERS_POLLS then
+                m.state = "the game sent no list"
+                membersRestUntil = GetTime() + MEMBERS_REST
+                self:AskKnownAnglers()
+            end
+        end)
+    end
+    return true
+end
+MF.MemberListRound = MemberListRound
+function MF:ForgetMemberList() membersFetchedAt, membersRestUntil, rosterRequestedAt = -math.huge, -math.huge, -math.huge end -- for the tests
+
+-- Every five minutes: the member list, else the channel list, and if
+-- neither can be had or answers within the minute, the anglers you know.
+local function Discover(self)
+    if MemberListRound(self) then return end
+    local asked = RequestRoster(self)
+    if not asked then
+        if GetTime() - rosterRequestedAt >= 60 then self:AskKnownAnglers() end
+        return
+    end
+    local scan = rosterRequestedAt
+    C_Timer.After(ROSTER_WAIT + 1, function()
+        if rosterRequestedAt == scan and rosterAnsweredAt < scan then self:AskKnownAnglers() end
+    end)
+end
+MF.DiscoverAnglers = Discover
+
 MF:On("TFL_LOGIN", function(self)
     if not self.CUSTOM_CHANNEL_SUPPORTED then
-        C_Timer.NewTicker(300, function() RequestRoster(self) end)
+        C_Timer.NewTicker(300, function() Discover(self) end)
     end
 end)
 
@@ -877,19 +1257,26 @@ MF:On("CHAT_MSG_CHANNEL_LIST", function(self, text, _, _, channel, _, _, _, inde
     rosterAnsweredAt = now
     if issecretvalue and issecretvalue(text) then return end
     if type(text) ~= "string" or #text > 16384 then return end
-
-    -- Who to ask, best first: anglers who answered us lately, then anglers
-    -- last heard on a copy that can whisper back (1.0.8 fixed replies),
-    -- then anglers we know nothing about, and last those last heard on an
-    -- older copy - they may have updated since, but a whisper to a 1.0.7
-    -- client is a request that can't be answered.
-    local known, able, unknown, old = {}, {}, {}, {}
+    local names = {}
     for entry in text:gmatch("[^,]+") do
-        local name = entry:match("|Hplayer:([^:|]+)")
+        names[#names + 1] = entry:match("|Hplayer:([^:|]+)")
             or entry:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):match("^%s*(.-)%s*$")
-        local key = self:AnglerKey(name)
-        if #name <= 80 and name:match("^[%a\128-\255][%a\128-\255' %-]+$")
-            and key ~= "" and not self:IsMe(name) and not rosterSeen[key] then
+    end
+    MF.AskFromNames(self, names, now)
+end)
+
+-- One round's asks out of a list of names, from the channel list or the
+-- member list. Who to ask, best first: anglers who answered us lately, then
+-- anglers last heard on a copy that can whisper back (1.0.8 fixed replies),
+-- then anglers we know nothing about, and last those last heard on an older
+-- copy - they may have updated since, but a whisper to a 1.0.7 client is a
+-- request that can't be answered.
+function MF.AskFromNames(self, names, now)
+    local known, able, unknown, old = {}, {}, {}, {}
+    for _, name in ipairs(names) do
+        local key = type(name) == "string" and self:AnglerKey(name) or ""
+        if key ~= "" and #name <= 80 and name:match("^[%a\128-\255][%a\128-\255' %-]+$")
+            and not self:IsMe(name) and not rosterSeen[key] then
             rosterSeen[key] = true
             if now - (rosterContacted[key] or -math.huge) >= BOOK_COOLDOWN then
                 local list
@@ -913,24 +1300,10 @@ MF:On("CHAT_MSG_CHANNEL_LIST", function(self, text, _, _, channel, _, _, _, inde
         local list = #known > 0 and (rosterBudget > 1 or not Fresh()) and known or Fresh()
         local peer = table.remove(list, math.random(#list))
         if not rosterContacted[peer.key] or now - rosterContacted[peer.key] >= BOOK_COOLDOWN then
-            rosterBudget = rosterBudget - 1
-            rosterContacted[peer.key] = now
-            askedBack[peer.key] = now
-            local scan = rosterAsked
-            C_Timer.After((4 - rosterBudget) * 2, function()
-                if scan ~= rosterAsked or self.db.settings.channel == false then return end
-                scan[peer.key] = true
-                MF.rosterAskedNames = MF.rosterAskedNames or {}
-                MF.rosterAskedNames[peer.key] = peer.name
-                self:Whisper(peer.name, "RASK", "ACK1", self:NearbyPeerMap(), self.cdb.profile.xp, self:TotalFishCaught(), self:Version())
-                self:RequestPools(self:MapID(), peer.name)
-                -- Frenzy discoveries otherwise travel only by guild and group,
-                -- so an angler outside both would never hear any.
-                self:RequestFrenzyObservations(peer.name)
-            end)
+            AskPeer(self, peer, now)
         end
     end
-end)
+end
 
 function MF.handlers.RACK1(self, sender, nearbyMap, xp, fish, version)
     self:NoteProgression(sender, xp, fish)
@@ -953,11 +1326,12 @@ function MF.handlers.RASK(self, sender, confirmation, nearbyMap, xp, fish, versi
     -- A book is twenty-odd messages; one whisper must not be able to ask
     -- for it over and over and fill our queue.
     local key, now = self:AnglerKey(sender), GetTime()
-    if now - (bookSentAt[key] or -math.huge) >= BOOK_REPLY_COOLDOWN then
+    if now - (bookSentAt[key] or -math.huge) >= BOOK_REPLY_COOLDOWN and not self:SendQueueBusy() then
         bookSentAt[key] = now
         SendBook(self, sender, BookEntries(self, BOOK_MAX, nil, sender))
         self:SendTally(sender)
     end
+    self:SendAnglerList(sender)
     -- A swap, not a handout: ask for theirs too, but only once in a while,
     -- so two clients can't bat this back and forth.
     if not self.CUSTOM_CHANNEL_SUPPORTED and now - (bountySharedAt[key] or -math.huge) >= 60 then
@@ -1019,7 +1393,9 @@ function MF.handlers.RBOOK(self, sender, packed)
 
     local theirs, learned = {}, 0
     for entry in (packed or ""):gmatch("[^;]+") do
-        local key, id, w, holder, t, spec, mapID, name, px, py, faction = strsplit(",", entry)
+        local key, id, w, holder, t, spec, mapID, name, px, py, faction = SplitPacked(entry)
+        key = KeyFromWire(key)
+        if not self:IsSpotKey(key) then Refuse(self, "spot key unreadable", nil, nil, nil, nil) end
         if self:IsSpotKey(key) then
             self:RememberSpotName(key, name)
             UnpackPos(self, key, mapID, px, py)
@@ -1080,7 +1456,7 @@ PackBook2 = function(self, list)
         local key = first.key
         local spotName = self:SpotNameForWire(key)
         local px, py = PackPos(self,key,first.mapID)
-        local parts = { ("%s,%s,%s,%s,%s"):format(key, self:Pack36(first.mapID or 0),
+        local parts = { ("%s,%s,%s,%s,%s"):format(WireKey(key), self:Pack36(first.mapID or 0),
             spotName, px, py) }
         for _, e in ipairs(bySpot[key]) do
             local h = self:Hash(self:AnglerKey(e.h))
@@ -1116,7 +1492,9 @@ function MF.handlers.RBOOK2(self, sender, packedNames, packedSpots)
     local theirs, learned = {}, 0
     for block in (packedSpots or ""):gmatch("[^;]+") do
         local fields = { strsplit("|", block) }
-        local key, mapID, name, px, py = strsplit(",", table.remove(fields, 1) or "")
+        local key, mapID, name, px, py = SplitPacked(table.remove(fields, 1) or "")
+        key = KeyFromWire(key)
+        if not self:IsSpotKey(key) then Refuse(self, "spot key unreadable", nil, nil, nil, nil) end
         if self:IsSpotKey(key) then
             mapID = self:Unpack36(mapID)
             self:RememberSpotName(key, name)
@@ -1126,6 +1504,7 @@ function MF.handlers.RBOOK2(self, sender, packedNames, packedSpots)
                 -- A hash we have no name for is dropped rather than shown.
                 -- A record is only worth having if it can say whose it is.
                 local holder = who[h]
+                if not holder then Refuse(self, "holder not named in the book", nil, nil, nil, nil) end
                 if holder then
                     local weight = self:DecodeWeight(w)
                     local when = self:Unpack36(t) + TIME_EPOCH
@@ -1340,7 +1719,7 @@ MF:Command("sync", "Other", "/tfl sync [name] - discover anglers and swap record
             self:Print("A realm scan ran recently. Try again in a minute.")
         elseif not self.db.settings.channel then
             self:Print("Automatic discovery is disabled in Options > Data.")
-        elseif GetChannelName(self.CHANNEL) <= 0 then
+        elseif not self:InDiscoveryChannel() then
             self:JoinChannel(true)
             self:Print(self:DiscoveryJoinStatus())
         elseif type(ListChannelByName) ~= "function" then

@@ -37,7 +37,7 @@ local LINES = {
     "|cffffd100Double right-click the water|r to cast, and again to land the fish. |cffffd100/tfl cast|r changes the button, or turns it off.",
     "|cffffd100Chase the big ones.|r Rare |cffffd100specimens|r and the heaviest fish at a spot make you King of it.",
     "|cffffd100Race other anglers.|r |cffffd100/tfl host|r starts a match where you stand; the |cffffd100Events|r tab is for events arranged for later.",
-    "|cffffd100You're on the realm's leaderboard.|r Records travel from angler to angler, so the |cffffd100Realm|r tab fills in as you fish.",
+    "|cffffd100You're on the realm's leaderboard.|r Records travel from angler to angler: through your guild, your group and anglers you fish near. The |cffffd100Realm|r tab fills in as you meet them.",
 }
 
 local function CreatePanel()
@@ -105,6 +105,8 @@ end)
 
 MF:On("TFL_CATCH", function(self, c)
     if c.test then return end
+    -- A trunk or crate is a find, not junk: its own line already says so
+    if c.junk and self.IsFishingFind and self:IsFishingFind(c.itemID) then return end
     if c.junk then
         self:Tip("junk", "Junk weighs nothing, but it still sells - your log tracks what your haul is worth.")
         return

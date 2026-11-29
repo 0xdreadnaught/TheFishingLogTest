@@ -774,6 +774,28 @@ test("locked behind us: a newcomer says our channel refused them; we go where th
     end)
 end)
 
+test("1.1.6's road test on a named channel goes out in the test build's envelope, and its channel code follows a move", function()
+    WithChannelGlobals(function()
+        local c = Client()
+        local w = ChannelWorld(c, { TheFishingLogTest = true })
+        w.start(); w.settle(6)
+        assert(c.CHANNEL == "TheFishingLogTest2" and c:InDiscoveryChannel(), c.CHANNEL)
+        local before = #wire
+        local id = c:PingNamedChannel("TheFishingLogTest2", "PING", "1234")
+        local sent = wire[#wire]
+        assert(id == w.inside.TheFishingLogTest2 and #wire == before + 1, "nothing was sent")
+        assert(sent.prefix == c.PREFIX and sent.road == "CHANNEL" and sent.msg == "LIVE2~1~?~PING~1234", sent.msg)
+        assert(c:PingNamedChannel("TFLAnglers", "PING", "1") == nil and c:PingNamedChannel("TheFishingLog", "PING", "1") == nil)
+        -- upstream leaves its earlier channel at login; the test build has none of its own to leave
+        assert(#c.OLD_CHANNELS == 0 and c:LeaveOldChannels() == 0)
+        -- the server's word that we are in a channel must not outlive a move to another name
+        c.discoveryJoin.serverIn = GetTime()
+        w.locked.TheFishingLogTest2 = true
+        c:ChannelLocked("TheFishingLogTest2", "WRONG_PASSWORD")
+        assert(c.CHANNEL == "TheFishingLogTest3" and c.discoveryJoin.serverIn == nil, "a stale 'server says you are in' would block the next join for ten minutes")
+    end)
+end)
+
 test("a copy that is in the usual channel asks nobody and suggests nothing", function()
     WithChannelGlobals(function()
         local c = Client()
