@@ -22,11 +22,12 @@ Everything here is on top of 1.1.6. I started from 1.1.4 and merged the original
 
 - The addon works out which region and rule set your character is on and says so at login.
 - An angler is placed on your region and rule set when there's a reason to say so. Another copy of the test build says where it is. Anyone else is placed when you see them out in the world, or hear from them in guild chat, say or yell.
+- The game gives every character an ID with a number in it, and the number is different on different rule sets (6800 on my Americas PvP character, 6933 on my Americas Normal one). When the game hands the addon an ID along with a name, the same number as yours places that angler. That covers players you see inside dungeons and battlegrounds, and everyone in the channel's member list if the game gives IDs there, which I haven't confirmed yet.
 - A record goes on your boards when the angler who holds it has been placed, whoever passed it to you. Until then it waits. Nothing is thrown away, and it shows up as soon as its holder is placed.
 - Bounty scores and the XP list follow the same rule.
 - A whisper doesn't count as proof, and neither does a message on the channel, because I haven't checked whether those can cross rule sets. If they can't, this gets a lot faster.
 - Standing in a city helps. Everyone you walk past is placed, so their records go straight on when they arrive.
-- `/tfl placed` shows how many anglers are placed and how many records are waiting. `/tfl placed recheck` moves records that were already on your boards into the waiting list until their holders are placed.
+- `/tfl placed` shows how many anglers are placed and how many records are waiting, and a second line with what the IDs it has seen say. `/tfl placed recheck` moves records that were already on your boards into the waiting list until their holders are placed.
 - Records, standings, bounties and events are kept apart for each region and rule set and swapped when you log in somewhere else. The original keeps one pile for the whole account.
 
 ### Record sync
@@ -77,11 +78,11 @@ The original keeps one pile of other people's records for your whole account. If
 
 ## If you're testing
 
-At login the addon says which region and rule set it thinks you're on, for example "You are on Americas & Oceania, PvP". I've only been able to check that on a PvP character, so tell me if yours is wrong. If it says it couldn't tell, type `/tfl clientdiag` and send me the lines that start with "World".
+At login the addon says which region and rule set it thinks you're on, for example "You are on Americas & Oceania, PvP". I've checked that on a PvP and a Normal character. Roleplay and Hardcore I haven't, so tell me if yours is wrong. If it says it couldn't tell, type `/tfl clientdiag` and send me the lines that start with "World".
 
 Your boards will look emptier than the main addon's. That's the point of the test: `/tfl placed` tells you how many records are waiting for their holder to be placed. If you see a name on a board that you know is on another rule set, that's the bug I most want to hear about.
 
-If you have characters on two rule sets, `/tfl clientdiag` on each also helps me. The line that starts "World placed" says whether a test build on another rule set ever reached you, and how.
+The second line of `/tfl placed` helps me most. It says which ID number your character has, what numbers it has seen on other players and in the channel list, and whether a test build on another rule set ever reached you and how. If you have characters on two rule sets, run it on each.
 
 ## For the author
 
@@ -95,7 +96,9 @@ The version line is the original's on purpose. The build number is the `X-Build`
 
 It sends what 1.1.6 sends, with two additions. `WHO`, `HERE`, `RASK` and `RACK1` end with one extra field, `!<world>,<build>,<channel>,<refused>`, where the world is one base-36 character for region and rule set (`1` is Americas PvP). 1.1.6 ignores a field it has no name for, and the `!` lets this build find it if you add fields of your own later. The other addition is one message type, `MOVE`, which a copy sends in a finder channel it is leaving because the channel has been locked. 1.1.6 has no handler for it.
 
-The placing is `Placed.lua`, with one check in `MF:MergeRecord`, one in each bounty handler and one in `MF:XPStandings`. The region comes from `GetCurrentRegion()` and the rule set from the `PvPRuleset`, `RPRuleset` and `HardcoreRuleset` game rules (`World.lua`). I have only checked that on one PvP character.
+The placing is `Placed.lua`, with one check in `MF:MergeRecord`, one in each bounty handler and one in `MF:XPStandings`. The region comes from `GetCurrentRegion()` and the rule set from the `PvPRuleset`, `RPRuleset` and `HardcoreRuleset` game rules (`World.lua`). I have seen it right on a PvP and a Normal character. Roleplay and Hardcore are read from the rule names.
+
+The ID check is `UnitGUID` and the fourth value of `C_ChatInfo.GetChannelRosterInfo`, read where your member-list code already calls it. Only an equal number places anyone; a different one is counted and shown, in case one rule set has several.
 
 Two things it takes on trust: that a character name is unique within a region, and that the open world, guild chat, say and yell don't mix rule sets. If a test build on another rule set is ever heard on one of those, that road stops counting and `/tfl clientdiag` says so.
 

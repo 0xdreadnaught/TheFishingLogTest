@@ -393,6 +393,7 @@ function MF:WorldProbeLines()
         .. " | parked " .. Show(self.db and self.db.worlds and (function() local n = {} for k in pairs(self.db.worlds) do n[#n + 1] = k end table.sort(n) return table.concat(n, " ") end)() or "")
         .. " | other-world messages dropped " .. tostring(self.otherWorldsHeard or 0))
     if self.PlacedText then Line("placed", self:PlacedText()) end
+    if self.PlacedEvidenceText then Line("placed evidence", self:PlacedEvidenceText()) end
     Line("channel test heard", tostring(self.channelTestsHeard or 0) .. " from other players this session"
         .. " | last rate test heard: " .. (self.rateTestHeard and (self.rateTestHeard.n .. " of " .. tostring(self.rateTestHeard.total)) or "none"))
     Line("lock signals", "password-request event " .. (lockEvent and "exists" or "absent") .. " | seen: "

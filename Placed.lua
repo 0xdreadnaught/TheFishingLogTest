@@ -21,6 +21,14 @@
 -- The original reads the fields it knows and ignores the rest. The "!" lets a test build
 -- find the field wherever it ends up, should the original add fields of its own later.
 --
+-- Character IDs (build 30). A player's GUID is "Player-<number>-<hex>", and the number
+-- differs by rule set: seen in game on two characters of one account, 6800 on Americas PvP
+-- and 6933 on Americas Normal. So wherever the game hands the addon a GUID with a name, the
+-- same number as ours places that angler at once: the channel's member list (if this
+-- client gives GUIDs there) and players seen inside instances. A different number is not
+-- taken as proof of anything, since one rule set may have more than one number; it is
+-- counted, and /tfl placed shows the counts.
+--
 -- This rests on two things the game client says but nobody has checked across rule sets:
 -- character names are unique in a region, and the open world, guild chat, say and yell do
 -- not mix rule sets. If a tagged copy from another world is ever heard on one of those
@@ -36,7 +44,36 @@ local HELD_HOLDERS = 5000  -- anglers with records waiting
 local HELD_EACH = 200      -- records waiting per angler
 
 local elsewhere = {}       -- angler key -> the world code they gave, this session
-local stats = { tag = 0, seen = 0, road = 0, held = 0, released = 0 }
+local stats = { tag = 0, seen = 0, road = 0, list = 0, held = 0, released = 0 }
+
+-- The number in a player GUID. Called under pcall: a GUID can be a value an addon may not read.
+local function Segment(guid)
+    if type(guid) ~= "string" then return nil end
+    return guid:match("^Player%-(%d+)%-")
+end
+local mySegment
+local function MySegment()
+    if mySegment == nil then
+        local ok, segment = pcall(function() return Segment(UnitGUID("player")) end)
+        mySegment = ok and segment or false
+    end
+    return mySegment or nil
+end
+-- What the IDs handed to us this session say, by angler key so nobody is counted twice.
+local idSeen, idListed = {}, {}   -- key -> the number, or false when the game gave no ID
+local function IDCounts(ids)
+    local same, other, none, numbers = 0, 0, 0, {}
+    local mine = MySegment()
+    for _, segment in pairs(ids) do
+        if not segment then none = none + 1
+        elseif segment == mine then same = same + 1
+        else other = other + 1 numbers[segment] = (numbers[segment] or 0) + 1 end
+    end
+    local list = {}
+    for segment, n in pairs(numbers) do list[#list + 1] = segment .. " x" .. n end
+    table.sort(list)
+    return same, other, none, table.concat(list, ", ")
+end
 local sinceCount = 0
 
 -- Saved tables, made on first use. placed is this world's (World.lua swaps it with the
@@ -133,8 +170,7 @@ end
 ------------------------------------------------------------------------
 local function See(self, unit)
     if not self.db or type(unit) ~= "string" then return end
-    -- Battlegrounds and dungeons can mix worlds; the open world is taken not to.
-    if type(IsInInstance) == "function" and IsInInstance() then return end
+    local inside = type(IsInInstance) == "function" and IsInInstance()
     -- Decided inside the pcall: in restricted moments the game hands back values an addon
     -- may not branch on, and that raises an error.
     local ok, there = pcall(function()
@@ -143,7 +179,15 @@ local function See(self, unit)
     end)
     if not ok or there ~= 1 then return end
     local name = self.UnitPlayerName and self:UnitPlayerName(unit)
-    if name then self:PlaceAngler(name, "seen") end
+    if not name then return end
+    local okID, segment = pcall(function() return Segment(UnitGUID(unit)) end)
+    segment = okID and segment or nil
+    local key = self:AnglerKey(name)
+    if key ~= "" and not inside then idSeen[key] = segment or false end
+    -- Battlegrounds and dungeons can mix worlds, so in there only the ID counts. The open
+    -- world is taken not to mix them; what the IDs say about that is counted above.
+    if inside and (not segment or segment ~= MySegment()) then return end
+    self:PlaceAngler(name, "seen")
 end
 MF.SeeUnit = See
 for event, unit in pairs({ UPDATE_MOUSEOVER_UNIT = "mouseover", PLAYER_TARGET_CHANGED = "target" }) do
@@ -153,6 +197,18 @@ pcall(MF.On, MF, "NAME_PLATE_UNIT_ADDED", function(self, unit) See(self, unit) e
 pcall(MF.On, MF, "GROUP_ROSTER_UPDATE", function(self)
     for i = 1, 4 do See(self, "party" .. i) end
 end)
+
+-- A name from the channel's member list, with the GUID if the game gave one (Records.lua,
+-- ReadMembers). Sends nothing: the original already fetches that list.
+function MF:NoteMemberGUID(name, guid)
+    if not self.db or type(name) ~= "string" or name == "" or self:IsMe(name) then return end
+    local key = self:AnglerKey(name)
+    if key == "" then return end
+    local ok, segment = pcall(Segment, guid)
+    segment = ok and segment or nil
+    idListed[key] = segment or false
+    if segment and segment == MySegment() then self:PlaceAngler(name, "list") end
+end
 
 ------------------------------------------------------------------------
 -- Records waiting for their holder to be placed
@@ -237,16 +293,28 @@ function MF:PlacedText()
         anglers = anglers + 1
         waiting = waiting + self.Count(e.r or {})
     end
+    return ("%d anglers placed here (this session: %d by tag, %d seen, %d from the channel list, %d by guild/say/yell)"
+        .. " | waiting: %d records from %d anglers (held %d, released %d this session)")
+        :format(self.Count(Table(self, "placed")), stats.tag, stats.seen, stats.list, stats.road, waiting, anglers, stats.held, stats.released)
+end
+
+-- The measurements: what would let more be placed, or shows an assumption is wrong.
+function MF:PlacedEvidenceText()
+    if not self.db then return "no saved data yet" end
     local roads, crossed = {}, Table(self, "crossWorldRoads")
     for road, n in pairs(crossed) do roads[#roads + 1] = tostring(road):lower() .. " " .. tostring(n) end
     table.sort(roads)
     local segments = {}
     for world, segment in pairs(Table(self, "guidRealms")) do segments[#segments + 1] = tostring(world) .. " " .. tostring(segment) end
     table.sort(segments)
-    return ("%d anglers placed here (this session: %d by tag, %d seen, %d by guild/say/yell) | waiting: %d records from %d anglers"
-        .. " (held %d, released %d this session) | tagged senders from other worlds reached us by: %s | guid realm by world: %s")
-        :format(self.Count(Table(self, "placed")), stats.tag, stats.seen, stats.road, waiting, anglers, stats.held, stats.released,
-            #roads > 0 and table.concat(roads, ", ") or "none seen", #segments > 0 and table.concat(segments, ", ") or "none yet")
+    local function IDs(ids)
+        local same, other, none, numbers = IDCounts(ids)
+        return ("%d ours, %d another number%s, %d no ID"):format(same, other, other > 0 and (" (" .. numbers .. ")") or "", none)
+    end
+    return ("ID number by world: %s | mine now %s | IDs of players seen in the open world: %s | IDs in the channel list: %s"
+        .. " | tagged senders from other worlds reached us by: %s")
+        :format(#segments > 0 and table.concat(segments, ", ") or "none yet", tostring(MySegment()), IDs(idSeen), IDs(idListed),
+            #roads > 0 and table.concat(roads, ", ") or "none seen")
 end
 
 MF:On("TFL_LOGIN", function(self)
@@ -273,4 +341,5 @@ MF:Command("placed", "Other", "/tfl placed [recheck] - who the addon can place o
             return
         end
         self:Print(self:PlacedText())
+        self:Print(self:PlacedEvidenceText())
     end)

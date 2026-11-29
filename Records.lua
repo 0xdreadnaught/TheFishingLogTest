@@ -1126,8 +1126,12 @@ local function ReadMembers(index, count)
     if type(read) ~= "function" then return {} end
     local names = {}
     for k = 1, math.min(count, MEMBERS_MAX) do
-        local ok, name = pcall(read, index, k)
-        if ok and Readable(name) and type(name) == "string" and name ~= "" then names[#names + 1] = name end
+        local ok, name, _, _, guid = pcall(read, index, k)
+        if ok and Readable(name) and type(name) == "string" and name ~= "" then
+            names[#names + 1] = name
+            -- (test build, Placed.lua) the same call can give the member's GUID, which says which rule set they are on
+            if MF.NoteMemberGUID then MF:NoteMemberGUID(name, Readable(guid) and guid or nil) end
+        end
     end
     return names
 end

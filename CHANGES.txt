@@ -6,6 +6,25 @@ CurseForge. This build only sees anglers who run the test build.
 Folder: TheFishingLogTest. Version line stays 1.1.4; the build number is the
 X-Build line in the toc and shows in the journal title and diagnostics.
 
+Build 30 - character IDs place anglers
+- Seen in game: a character's GUID is "Player-<number>-...", and the number
+  differs by rule set (6800 on an Americas PvP character, 6933 on an Americas
+  Normal one, same account). Normal detection was also seen right for the
+  first time ("You are on Americas & Oceania, Normal").
+- Where the game hands the addon a GUID with a name, the same number as this
+  character's places that angler:
+  - players seen inside instances (build 29 ignored everyone in there);
+  - members of the finder channel, read from the member list the original
+    already fetches (the fourth value of C_ChatInfo.GetChannelRosterInfo).
+    Whether this client gives a GUID there has NOT been seen yet.
+- A different number places nobody and proves nothing (one rule set may have
+  several). It is counted.
+- /tfl placed prints a second line: this character's number, the numbers
+  seen on players in the open world and in the channel list, and the roads
+  other worlds' test builds arrived by. /tfl clientdiag has it as
+  "World placed evidence".
+- Sends nothing new. A /reload is enough.
+
 Build 29 - talks to the original addon; a record counts once its holder is placed
 DIFFERS FROM THE ORIGINAL, and from every earlier test build.
 - This build is on the original's network: its message prefix (FishingLog),

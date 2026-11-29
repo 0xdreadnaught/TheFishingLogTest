@@ -15,6 +15,8 @@ local units, inInstance = {}, false
 UnitIsPlayer = function(u) return units[u] ~= nil end
 UnitIsVisible = function(u) return units[u] ~= nil and units[u].visible ~= false end
 UnitIsUnit = function(a, b) return a == b end
+-- Character IDs: "Player-<number for the rule set>-<hex>". Ours is 6800.
+UnitGUID = function(u) if u == "player" then return "Player-6800-0000AAAA" end return units[u] and units[u].guid end
 IsInInstance = function() return inInstance end
 
 local function Client(name, code, source)
@@ -96,7 +98,62 @@ test("placed by sight in the open world, by guild, say and yell; not by whisper,
     hear(c, "Wrong World", "WHO~1.1.6~!0,29,,", "GUILD")
     hear(c, "Later Guildmate", "TESTPING~1", "GUILD")
     assert(c.db.crossWorldRoads.GUILD == 1 and not c:HolderPlaced("Later Guildmate") and not c:HolderPlaced("Wrong World"))
-    assert(c:PlacedText():find("reached us by: guild 1", 1, true), c:PlacedText())
+    assert(c:PlacedEvidenceText():find("reached us by: guild 1", 1, true), c:PlacedEvidenceText())
+end)
+
+test("character IDs: the same number as ours places a player, in an instance too and from the channel's member list", function()
+    local c = Client()
+    -- in a battleground only the ID counts
+    inInstance = true
+    units.nameplate1 = { name = "Same Realm", guid = "Player-6800-0000BBBB" }
+    units.nameplate2 = { name = "Other Realm", guid = "Player-6933-0000CCCC" }
+    units.nameplate3 = { name = "No Id" }
+    for i = 1, 3 do c:Fire("NAME_PLATE_UNIT_ADDED", "nameplate" .. i) end
+    assert(c:HolderPlaced("Same Realm") and not c:HolderPlaced("Other Realm") and not c:HolderPlaced("No Id"))
+    -- in the open world everyone seen is placed, and what their IDs say is counted
+    inInstance = false
+    units.mouseover = { name = "Walker", guid = "Player-6800-0000DDDD" }; c:Fire("UPDATE_MOUSEOVER_UNIT")
+    units.mouseover = { name = "Odd One", guid = "Player-6933-0000EEEE" }; c:Fire("UPDATE_MOUSEOVER_UNIT")
+    units.mouseover = { name = "Odd One", guid = "Player-6933-0000EEEE" }; c:Fire("UPDATE_MOUSEOVER_UNIT") -- counted once
+    assert(c:HolderPlaced("Walker") and c:HolderPlaced("Odd One"))
+    assert(c:PlacedEvidenceText():find("seen in the open world: 1 ours, 1 another number (6933 x1), 0 no ID", 1, true), c:PlacedEvidenceText())
+
+    -- the member list, read by 1.1.6's own code: the same call hands over the GUID
+    local members = {
+        { "Listed Here", "Player-6800-00001111" }, { "Listed-Hyphen", "Player-6800-00002222" },
+        { "Listed Elsewhere", "Player-6933-00003333" }, { "Listed Bare" }, { "Local", "Player-6800-0000AAAA" },
+    }
+    local saved = { GetChannelName, GetChannelDisplayInfo, GetNumDisplayChannels, SetSelectedDisplayChannel, C_ChatInfo.GetChannelRosterInfo }
+    GetChannelName = function() return 6, "TFLAnglers" end
+    GetNumDisplayChannels = function() return 2 end
+    GetChannelDisplayInfo = function(i)
+        if i == 1 then return "General", false, false, 1, 40, true, "CHANNEL_CATEGORY_WORLD" end
+        return "TFLAnglers", false, false, 6, #members, true, "CHANNEL_CATEGORY_CUSTOM"
+    end
+    local selected = {}
+    SetSelectedDisplayChannel = function(i) selected[#selected + 1] = i end
+    C_ChatInfo.GetChannelRosterInfo = function(index, k)
+        local m = index == 2 and members[k]
+        if m then return m[1], false, false, m[2] end
+    end
+    local ok, err = pcall(function()
+        c.db.settings.channel = true
+        c.discoveryJoin = { serverIn = GetTime() }
+        function c:AnglerVersion() end -- Census.lua's, for the round's choice of whom to ask
+        local sent = #wire
+        assert(c.MemberListRound(c) == true and selected[1] == 1 and selected[2] == 2, "the round should have asked the game for the list")
+        F.flush() -- the look a few seconds later
+        assert(c:HolderPlaced("Listed Here") and c:HolderPlaced("Listed Hyphen"), "members with our number should be placed")
+        assert(not c:HolderPlaced("Listed Elsewhere") and not c:HolderPlaced("Listed Bare"), "another number, or none, places nobody")
+        assert(c:PlacedEvidenceText():find("IDs in the channel list: 2 ours, 1 another number (6933 x1), 1 no ID", 1, true), c:PlacedEvidenceText())
+        assert(c:PlacedText():find("2 from the channel list", 1, true), c:PlacedText())
+        assert(#wire == sent, "reading the list sends nothing")
+    end)
+    GetChannelName, GetChannelDisplayInfo, GetNumDisplayChannels, SetSelectedDisplayChannel, C_ChatInfo.GetChannelRosterInfo = saved[1], saved[2], saved[3], saved[4], saved[5]
+    assert(ok, err)
+    -- a GUID the game will not let an addon read, or junk, is no ID
+    c:NoteMemberGUID("Strange", 12345); c:NoteMemberGUID("Stranger Still", "Creature-0-1-2-3")
+    assert(not c:HolderPlaced("Strange") and not c:HolderPlaced("Stranger Still"))
 end)
 
 test("placed anglers are this world's; what is waiting is the account's", function()
