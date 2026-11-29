@@ -1242,7 +1242,7 @@ local function Dispatch(self, sender, text)
         self.otherWorldsHeard = (self.otherWorldsHeard or 0) + 1
         return
     end
-    if self.NoteRoad then self:NoteRoad(sender, self.lastRoad) end
+    if self.NoteSender then self:NoteSender(sender) end -- (test build) whoever is sharing with us right now is in our world
     self:NoteSeen(sender)
     -- Handlers take fields, not plumbing; the road a message came down is
     -- only of interest to the road test, which reads it here.

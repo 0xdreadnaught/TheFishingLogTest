@@ -6,6 +6,28 @@ CurseForge. This build only sees anglers who run the test build.
 Folder: TheFishingLogTest. Version line stays 1.1.4; the build number is the
 X-Build line in the toc and shows in the journal title and diagnostics.
 
+Build 31 - placed means heard from directly
+- The rule is now the one thing that can be told about a player on the
+  original: an angler who is sharing with us right now is in our world. An
+  angler is placed when an addon message arrives from them, by any road.
+  A record still counts only when its holder is placed, so a record passed
+  on for somebody else waits until that angler is heard from.
+- Taken out again:
+  - placing by character ID (build 30). The number is not the rule set: one
+    character standing in a city saw nine different numbers around it;
+  - placing by sight (build 29). About one bystander in 77 held a record, and
+    it stored the name of everyone walked past;
+  - the special standing of guild, say and yell. Any road counts.
+  Records.lua's member-list read is the original's again.
+- When the original's code asks known anglers for a sync, two of its four
+  asks per round now go to anglers whose records are waiting, fewest tries
+  first, then the most records. No more whispers than before. A holder who
+  has not answered three asks in a session is left alone.
+- /tfl placed is one line again. The end of it counts test builds that said
+  they were on another world and still reached us, by road. That is the only
+  check there is on the rule above.
+- Not seen in game. A /reload is enough.
+
 Build 30 - character IDs place anglers
 - Seen in game: a character's GUID is "Player-<number>-...", and the number
   differs by rule set (6800 on an Americas PvP character, 6933 on an Americas

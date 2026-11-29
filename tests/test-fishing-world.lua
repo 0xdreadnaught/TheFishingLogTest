@@ -191,9 +191,9 @@ test("a test build that says it is on another world is dropped and counted; the 
     hear("LIVE1~1~WHO~1.1.6~!1,29,,", "Normal Player")
     hear("LIVE1~1~TESTPING~1", "Normal Player")
     assert(heard == 3 and c:HolderPlaced("Normal Player"))
-    -- a copy that cannot tell its own world learns nothing from a tag, and teaches nothing
+    -- a copy that cannot tell its own world: its tag says nothing, and it is placed like the original, for reaching us
     hear("LIVE1~1~WHO~1.1.6~!?,29,,", "Lost")
-    assert(not c:HolderPlaced("Lost") and not c:SenderElsewhere("Lost"))
+    assert(c:HolderPlaced("Lost") and not c:SenderElsewhere("Lost") and c:HolderPlaced("Original"))
 
     c:Whisper("Peer", "TESTPING", "1")
     c:Whisper("Peer", "WHO", "1.1.6")

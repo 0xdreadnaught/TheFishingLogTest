@@ -3,88 +3,51 @@
 -- From build 29 the test build talks to the original addon. The original does not say which
 -- region and rule set a player is on, and it keeps one pile of records for a whole account,
 -- so what it passes on can come from any of them. A board for one region and rule set can
--- only be right if every name on it has been placed there. So:
+-- only be right if every name on it has been placed there. The one thing that can be told
+-- about a player running the original is this: an angler who is sharing with us right now
+-- is in our world. So:
 --
---   * An angler is "placed" once there is a reason to say they are in this character's
---     world. A copy of the test build says so itself (the tag below). Anyone else is placed
---     when this character sees them in the open world, or hears them in guild, say or yell.
---   * A record counts only when its HOLDER is placed, whoever carried it here. Until then
---     it waits (db.unplaced, kept for the account) and goes on the board the moment the
---     holder is placed. Bounty scores from an unplaced angler are not stored; they come
---     round again. The XP list shows placed anglers only.
---   * A whisper or a channel message is NOT taken as proof: whether those cross rule sets
---     on Forever has not been measured. If they turn out not to, they can be added to
---     ROAD_PLACES and everything gets faster.
+--   * An angler is "placed" when an addon message arrives from them, by any road.
+--   * A record counts when its HOLDER is placed, whoever carried it here. A record passed
+--     on for somebody else waits (db.unplaced, kept for the account) and goes on the board
+--     the moment its holder is heard from. Bounty scores from an unplaced angler are not
+--     stored; they come round again. The XP list shows placed anglers only.
+--   * Half of the anglers the original's own code asks for a sync each round (Records.lua,
+--     AskKnownAnglers) are the ones whose records are waiting: the same number of whispers
+--     as the original sends, some of them pointed at the people we need to hear from.
+--   * A copy of the test build also says where it is (the tag below). One that says it is
+--     somewhere else is not placed, is not heard, and the road it reached us by is counted:
+--     that is the only check there is on the rule above.
 --
 -- The tag: the last field of WHO, HERE, RASK and RACK1 from a test build is
 --     !<world>,<build>,<finder channel>,<names that refused us>
 -- The original reads the fields it knows and ignores the rest. The "!" lets a test build
 -- find the field wherever it ends up, should the original add fields of its own later.
 --
--- Character IDs (build 30). A player's GUID is "Player-<number>-<hex>", and the number
--- differs by rule set: seen in game on two characters of one account, 6800 on Americas PvP
--- and 6933 on Americas Normal. So wherever the game hands the addon a GUID with a name, the
--- same number as ours places that angler at once: the channel's member list (if this
--- client gives GUIDs there) and players seen inside instances. A different number is not
--- taken as proof of anything, since one rule set may have more than one number; it is
--- counted, and /tfl placed shows the counts.
---
--- This rests on two things the game client says but nobody has checked across rule sets:
--- character names are unique in a region, and the open world, guild chat, say and yell do
--- not mix rule sets. If a tagged copy from another world is ever heard on one of those
--- roads, that road stops placing anyone and /tfl clientdiag says which.
+-- What was tried and dropped: placing players by sight (about one bystander in 77 held a
+-- record, and it stored every name walked past), and by the number in a character's GUID
+-- (it is not the rule set: one character in a city saw nine different numbers around it).
 local _, MF = ...
 
-local ROAD_PLACES = { GUILD = true, SAY = true, YELL = true }
-MF.ROAD_PLACES = ROAD_PLACES
 MF.TAGGED_KINDS = { WHO = true, HERE = true, RASK = true, RACK1 = true }
 
-local PLACED_MAX = 20000   -- names remembered per world; the longest unseen go first
+local PLACED_MAX = 20000   -- names remembered per world; the longest unheard go first
 local HELD_HOLDERS = 5000  -- anglers with records waiting
 local HELD_EACH = 200      -- records waiting per angler
 
 local elsewhere = {}       -- angler key -> the world code they gave, this session
-local stats = { tag = 0, seen = 0, road = 0, list = 0, held = 0, released = 0 }
-
--- The number in a player GUID. Called under pcall: a GUID can be a value an addon may not read.
-local function Segment(guid)
-    if type(guid) ~= "string" then return nil end
-    return guid:match("^Player%-(%d+)%-")
-end
-local mySegment
-local function MySegment()
-    if mySegment == nil then
-        local ok, segment = pcall(function() return Segment(UnitGUID("player")) end)
-        mySegment = ok and segment or false
-    end
-    return mySegment or nil
-end
--- What the IDs handed to us this session say, by angler key so nobody is counted twice.
-local idSeen, idListed = {}, {}   -- key -> the number, or false when the game gave no ID
-local function IDCounts(ids)
-    local same, other, none, numbers = 0, 0, 0, {}
-    local mine = MySegment()
-    for _, segment in pairs(ids) do
-        if not segment then none = none + 1
-        elseif segment == mine then same = same + 1
-        else other = other + 1 numbers[segment] = (numbers[segment] or 0) + 1 end
-    end
-    local list = {}
-    for segment, n in pairs(numbers) do list[#list + 1] = segment .. " x" .. n end
-    table.sort(list)
-    return same, other, none, table.concat(list, ", ")
-end
+local askedAt = {}         -- angler key -> times a waiting holder has been asked this session
+local stats = { tag = 0, direct = 0, held = 0, released = 0, asked = 0 }
 local sinceCount = 0
 
 -- Saved tables, made on first use. placed is this world's (World.lua swaps it with the
--- rest of a world's data); the other three are the account's.
+-- rest of a world's data); the other two are the account's.
 local function Table(self, name)
     local db = self.db
     if name == "placed" then if type(db.placed) ~= "table" then db.placed = {} end return db.placed end
     if name == "unplaced" then if type(db.unplaced) ~= "table" then db.unplaced = {} end return db.unplaced end
-    if name == "crossWorldRoads" then if type(db.crossWorldRoads) ~= "table" then db.crossWorldRoads = {} end return db.crossWorldRoads end
-    if type(db.guidRealms) ~= "table" then db.guidRealms = {} end
-    return db.guidRealms
+    if type(db.crossWorldRoads) ~= "table" then db.crossWorldRoads = {} end
+    return db.crossWorldRoads
 end
 
 local function Prune(placed)
@@ -122,6 +85,12 @@ function MF:SenderElsewhere(sender)
     return type(sender) == "string" and elsewhere[self:AnglerKey(sender)] ~= nil
 end
 
+-- An addon message has just arrived from this angler (Comm.lua, Dispatch): they are here.
+function MF:NoteSender(sender)
+    if not self.db or type(sender) ~= "string" or self:IsMe(sender) then return end
+    self:PlaceAngler(sender, "direct")
+end
+
 ------------------------------------------------------------------------
 -- The tag
 ------------------------------------------------------------------------
@@ -140,11 +109,12 @@ function MF:NoteWorldTag(sender, field)
     local key, mine = self:AnglerKey(sender), self.worldCode or "?"
     if key == "" then return true end
     if self.NoteBuild then self:NoteBuild(sender, build) end
-    if code == "?" or mine == "?" then return true end -- one of us cannot tell: nothing is learned
+    if code == "?" or mine == "?" then return true end -- one of us cannot tell: the tag says nothing
     if code ~= mine then
         elsewhere[key] = code
         Table(self, "placed")[key] = nil
-        -- How did someone from another world reach us? This is the measurement.
+        -- Someone from another world reached us. The rule this file rests on says that
+        -- cannot happen, so which road it came by is kept for /tfl placed.
         local road = tostring(self.lastRoad or "?")
         local roads = Table(self, "crossWorldRoads")
         roads[road] = (tonumber(roads[road]) or 0) + 1
@@ -155,59 +125,6 @@ function MF:NoteWorldTag(sender, field)
     if self.NotePeerRefusals then self:NotePeerRefusals(sender, refused, finder) end
     if self.NotePeerChannel then self:NotePeerChannel(sender, finder) end
     return true
-end
-
--- A message came down a road that only reaches this world.
-function MF:NoteRoad(sender, road)
-    if not self.db or not ROAD_PLACES[road or ""] then return end
-    if Table(self, "crossWorldRoads")[road] then return end -- seen to cross: no longer proof
-    if (road == "SAY" or road == "YELL") and type(IsInInstance) == "function" and IsInInstance() then return end
-    self:PlaceAngler(sender, "road")
-end
-
-------------------------------------------------------------------------
--- Seen in the world
-------------------------------------------------------------------------
-local function See(self, unit)
-    if not self.db or type(unit) ~= "string" then return end
-    local inside = type(IsInInstance) == "function" and IsInInstance()
-    -- Decided inside the pcall: in restricted moments the game hands back values an addon
-    -- may not branch on, and that raises an error.
-    local ok, there = pcall(function()
-        if UnitIsPlayer(unit) and UnitIsVisible(unit) and not UnitIsUnit(unit, "player") then return 1 end
-        return 0
-    end)
-    if not ok or there ~= 1 then return end
-    local name = self.UnitPlayerName and self:UnitPlayerName(unit)
-    if not name then return end
-    local okID, segment = pcall(function() return Segment(UnitGUID(unit)) end)
-    segment = okID and segment or nil
-    local key = self:AnglerKey(name)
-    if key ~= "" and not inside then idSeen[key] = segment or false end
-    -- Battlegrounds and dungeons can mix worlds, so in there only the ID counts. The open
-    -- world is taken not to mix them; what the IDs say about that is counted above.
-    if inside and (not segment or segment ~= MySegment()) then return end
-    self:PlaceAngler(name, "seen")
-end
-MF.SeeUnit = See
-for event, unit in pairs({ UPDATE_MOUSEOVER_UNIT = "mouseover", PLAYER_TARGET_CHANGED = "target" }) do
-    pcall(MF.On, MF, event, function(self) See(self, unit) end)
-end
-pcall(MF.On, MF, "NAME_PLATE_UNIT_ADDED", function(self, unit) See(self, unit) end)
-pcall(MF.On, MF, "GROUP_ROSTER_UPDATE", function(self)
-    for i = 1, 4 do See(self, "party" .. i) end
-end)
-
--- A name from the channel's member list, with the GUID if the game gave one (Records.lua,
--- ReadMembers). Sends nothing: the original already fetches that list.
-function MF:NoteMemberGUID(name, guid)
-    if not self.db or type(name) ~= "string" or name == "" or self:IsMe(name) then return end
-    local key = self:AnglerKey(name)
-    if key == "" then return end
-    local ok, segment = pcall(Segment, guid)
-    segment = ok and segment or nil
-    idListed[key] = segment or false
-    if segment and segment == MySegment() then self:PlaceAngler(name, "list") end
 end
 
 ------------------------------------------------------------------------
@@ -259,6 +176,31 @@ function MF:ReleaseHeld(holderKey)
     return n
 end
 
+-- Who to ask when the original next whispers anglers for a sync: the holders whose records
+-- are waiting, fewest tries first, then the most records. Records.lua gives them half of
+-- each round. A holder who has not answered three asks this session is left alone.
+local ASK_TRIES = 3
+function MF:WaitingHoldersToAsk()
+    local out = {}
+    if not self.db or type(self.db.unplaced) ~= "table" then return out end
+    for key, e in pairs(self.db.unplaced) do
+        local tries = askedAt[key] or 0
+        if type(e) == "table" and type(e.n) == "string" and not elsewhere[key] and tries < ASK_TRIES then
+            out[#out + 1] = { key = key, name = self:ShortName(e.n), tries = tries, records = self.Count(e.r or {}) }
+        end
+    end
+    table.sort(out, function(x, y)
+        if x.tries ~= y.tries then return x.tries < y.tries end
+        if x.records ~= y.records then return x.records > y.records end
+        return x.key < y.key
+    end)
+    return out
+end
+function MF:NoteHolderAsked(key)
+    askedAt[key] = (askedAt[key] or 0) + 1
+    stats.asked = stats.asked + 1
+end
+
 -- Records already on this world's boards whose holder has not been placed go to the waiting
 -- list. Nothing is deleted: each comes back when its holder is placed. /tfl placed recheck
 function MF:RecheckBoards()
@@ -293,28 +235,13 @@ function MF:PlacedText()
         anglers = anglers + 1
         waiting = waiting + self.Count(e.r or {})
     end
-    return ("%d anglers placed here (this session: %d by tag, %d seen, %d from the channel list, %d by guild/say/yell)"
-        .. " | waiting: %d records from %d anglers (held %d, released %d this session)")
-        :format(self.Count(Table(self, "placed")), stats.tag, stats.seen, stats.list, stats.road, waiting, anglers, stats.held, stats.released)
-end
-
--- The measurements: what would let more be placed, or shows an assumption is wrong.
-function MF:PlacedEvidenceText()
-    if not self.db then return "no saved data yet" end
     local roads, crossed = {}, Table(self, "crossWorldRoads")
     for road, n in pairs(crossed) do roads[#roads + 1] = tostring(road):lower() .. " " .. tostring(n) end
     table.sort(roads)
-    local segments = {}
-    for world, segment in pairs(Table(self, "guidRealms")) do segments[#segments + 1] = tostring(world) .. " " .. tostring(segment) end
-    table.sort(segments)
-    local function IDs(ids)
-        local same, other, none, numbers = IDCounts(ids)
-        return ("%d ours, %d another number%s, %d no ID"):format(same, other, other > 0 and (" (" .. numbers .. ")") or "", none)
-    end
-    return ("ID number by world: %s | mine now %s | IDs of players seen in the open world: %s | IDs in the channel list: %s"
-        .. " | tagged senders from other worlds reached us by: %s")
-        :format(#segments > 0 and table.concat(segments, ", ") or "none yet", tostring(MySegment()), IDs(idSeen), IDs(idListed),
-            #roads > 0 and table.concat(roads, ", ") or "none seen")
+    return ("%d anglers placed here (this session: %d heard from directly, %d test builds) | waiting: %d records from %d anglers"
+        .. " (this session: %d held, %d released, %d waiting holders asked) | test builds on another world that reached us: %s")
+        :format(self.Count(Table(self, "placed")), stats.direct, stats.tag, waiting, anglers, stats.held, stats.released, stats.asked,
+            #roads > 0 and table.concat(roads, ", ") or "none")
 end
 
 MF:On("TFL_LOGIN", function(self)
@@ -323,23 +250,17 @@ MF:On("TFL_LOGIN", function(self)
         local key = self:AnglerKey(self.me)
         if key ~= "" then Table(self, "placed")[key] = GetServerTime() end
     end
-    -- Does the realm part of a character's GUID differ between rule sets? If it does, every
-    -- name the game hands us with a GUID could be placed at once. Collected, not used yet.
-    local ok, guid = pcall(UnitGUID, "player")
-    local segment = ok and type(guid) == "string" and guid:match("^Player%-(%d+)%-")
-    if segment and self.worldKey and self.worldKey ~= "?" then Table(self, "guidRealms")[self.worldKey] = segment end
 end)
 
 MF:Command("placed", "Other", "/tfl placed [recheck] - who the addon can place on your region and rule set, and what is waiting",
     function(self, args, raw)
         if raw and raw:lower():match("^%s*recheck%s*$") then
             local moved, holders, kept = self:RecheckBoards()
-            self:Print(("%d record%s from %d angler%s moved off this world's boards to wait until the addon can place them here.%s")
+            self:Print(("%d record%s from %d angler%s moved off this world's boards to wait until the addon hears from them.%s")
                 :format(moved, moved == 1 and "" or "s", holders, holders == 1 and "" or "s",
                     kept > 0 and (" " .. kept .. " stayed because the waiting list is full.") or ""))
             if self.RefreshJournal then self:RefreshJournal() end
             return
         end
         self:Print(self:PlacedText())
-        self:Print(self:PlacedEvidenceText())
     end)

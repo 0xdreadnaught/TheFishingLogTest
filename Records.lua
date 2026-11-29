@@ -963,6 +963,20 @@ function MF:AskKnownAnglers()
     rosterSeen, rosterAsked, rosterAnswered = {}, {}, {}
     MF.rosterAskedNames = {}
     MF.knownRound = { at = now, asked = 0 }
+    -- (test build, Placed.lua) Half of the round goes to anglers whose records are waiting:
+    -- a record counts for this region and rule set once we have heard from its holder.
+    if self.WaitingHoldersToAsk then
+        local asked = 0
+        for _, a in ipairs(self:WaitingHoldersToAsk()) do
+            if asked >= 2 then break end
+            if not self:IsMe(a.name) and now - (rosterContacted[a.key] or -math.huge) >= BOOK_COOLDOWN then
+                AskPeer(self, { key = a.key, name = a.name }, now)
+                self:NoteHolderAsked(a.key)
+                MF.knownRound.asked = MF.knownRound.asked + 1
+                asked = asked + 1
+            end
+        end
+    end
     -- Anglers we've heard from, and anglers others passed on to us, newest first.
     local candidates = self:AnglersSeen()
     for key, t in pairs(self.db.anglerTips or {}) do
@@ -1126,12 +1140,8 @@ local function ReadMembers(index, count)
     if type(read) ~= "function" then return {} end
     local names = {}
     for k = 1, math.min(count, MEMBERS_MAX) do
-        local ok, name, _, _, guid = pcall(read, index, k)
-        if ok and Readable(name) and type(name) == "string" and name ~= "" then
-            names[#names + 1] = name
-            -- (test build, Placed.lua) the same call can give the member's GUID, which says which rule set they are on
-            if MF.NoteMemberGUID then MF:NoteMemberGUID(name, Readable(guid) and guid or nil) end
-        end
+        local ok, name = pcall(read, index, k)
+        if ok and Readable(name) and type(name) == "string" and name ~= "" then names[#names + 1] = name end
     end
     return names
 end

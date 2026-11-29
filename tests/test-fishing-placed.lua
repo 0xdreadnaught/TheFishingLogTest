@@ -10,17 +10,9 @@ C_ChatInfo = {
     RegisterAddonMessagePrefix = function() end,
     SendAddonMessage = function(prefix, msg, road, to) wire[#wire + 1] = { prefix = prefix, msg = msg, road = road, to = to } return 0 end,
 }
--- What this character can see.
-local units, inInstance = {}, false
-UnitIsPlayer = function(u) return units[u] ~= nil end
-UnitIsVisible = function(u) return units[u] ~= nil and units[u].visible ~= false end
-UnitIsUnit = function(a, b) return a == b end
--- Character IDs: "Player-<number for the rule set>-<hex>". Ours is 6800.
-UnitGUID = function(u) if u == "player" then return "Player-6800-0000AAAA" end return units[u] and units[u].guid end
-IsInInstance = function() return inInstance end
 
 local function Client(name, code, source)
-    F.setTime(100); F.clear(); wire, units, inInstance = {}, {}, false
+    F.setTime(100); F.clear(); wire = {}
     local c = F.Client(name or "Local", false)
     assert(loadfile((source or "") .. "Comm.lua"))("TheFishingLogTest", c)
     c.listeners.TFL_INIT[1](c)
@@ -31,7 +23,6 @@ local function Client(name, code, source)
         assert(loadfile("Placed.lua"))("TheFishingLogTest", c)
         c.worldCode, c.worldKey = code or "1", "US-PvP"
         c.BuildNumber = function() return "29" end
-        function c:UnitPlayerName(unit) return units[unit] and units[unit].name end
     end
     return c, pump
 end
@@ -56,123 +47,102 @@ test("a record waits until its holder is placed, whoever carried it here", funct
     c:MergeRecord("a1", 1, 1002, 7, "Stranger", T, false); c:MergeRecord("a1", 1, 1002, 11, "Stranger", T, false)
     c:MergeRecord("a2", 1, 1002, 3, "Stranger", T, true)
     assert(c.Count(c.db.unplaced.stranger.r) == 2)
-    -- a book from someone the addon cannot place, carrying a placed angler's record and an unplaced one's
-    c:PlaceAngler("Guildmate", "road")
-    hear(c, "Carrier", "RBOOK~" .. entry("a3", 1003, 4, "Guildmate") .. ";" .. entry("a3", 1004, 6, "Nobody Known") .. ";" .. entry("a3", 1005, 8, "Carrier"))
-    assert(fish(c, "a3")[1003] and fish(c, "a3")[1003].h == "Guildmate", "a placed holder's record counts whoever carries it")
-    assert(fish(c, "a3")[1004] == nil and fish(c, "a3")[1005] == nil, "a whisper is not proof, even for the carrier's own record")
-    assert(c.db.unplaced.nobodyknown and c.db.unplaced.carrier)
-    -- the stranger is seen in the world: everything of theirs goes on the board at once
-    assert(c:PlaceAngler("Stranger", "seen") == true and c.db.unplaced.stranger == nil)
+    -- a book whispered by someone we have never heard from: it carries its sender's own record, one of
+    -- an angler heard from earlier, and one of an angler we have never heard from
+    hear(c, "Earlier Friend", "RTALLY~1:1")
+    hear(c, "Carrier", "RBOOK~" .. entry("a3", 1003, 4, "Earlier Friend") .. ";" .. entry("a3", 1004, 6, "Nobody Known") .. ";" .. entry("a3", 1005, 8, "Carrier"))
+    assert(fish(c, "a3")[1005] and fish(c, "a3")[1005].h == "Carrier", "whoever is sharing with us right now is here: their own record counts")
+    assert(fish(c, "a3")[1003] and fish(c, "a3")[1003].h == "Earlier Friend", "a placed holder's record counts whoever carries it")
+    assert(fish(c, "a3")[1004] == nil and c.db.unplaced.nobodyknown, "a record passed on for someone we have not heard from waits")
+    -- the stranger sends us anything at all: everything of theirs goes on the board at once
+    hear(c, "Stranger", "RTALLY~1:1")
+    assert(c:HolderPlaced("Stranger") and c.db.unplaced.stranger == nil)
     assert(fish(c, "a1")[1002].w == 11 and fish(c, "a2")[1002].w == 3 and fish(c, "a2")[1002].s == true, "released records should be on the board")
-    assert(c:PlaceAngler("Stranger", "seen") == false, "placing twice is not news")
+    assert(c:PlaceAngler("Stranger", "direct") == false, "placing twice is not news")
     assert(c:MergeRecord("a1", 1, 1002, 12, "Stranger", T, false) == true, "and from now on theirs merge straight away")
-    assert(c:PlacedText():find("2 anglers placed here", 1, true) and c:PlacedText():find("waiting: 2 records from 2 anglers", 1, true), c:PlacedText())
+    assert(c:PlacedText():find("3 anglers placed here (this session: 3 heard from directly, 0 test builds)", 1, true)
+        and c:PlacedText():find("waiting: 1 records from 1 anglers", 1, true), c:PlacedText())
 end)
 
-test("placed by sight in the open world, by guild, say and yell; not by whisper, channel or group", function()
+test("heard from by any road is placed; a test build that says it is elsewhere is not, and the road is counted", function()
     local c = Client()
     c.handlers.TESTPING = function() end
-    units.mouseover = { name = "Walker" }
-    c:Fire("UPDATE_MOUSEOVER_UNIT")
-    units.target = { name = "Far Friend", visible = false } -- a party frame clicked from across the world
-    c:Fire("PLAYER_TARGET_CHANGED")
-    units.nameplate3 = { name = "Passer By" }
-    c:Fire("NAME_PLATE_UNIT_ADDED", "nameplate3")
-    units.player = { name = "Local" }
-    c:Fire("NAME_PLATE_UNIT_ADDED", "player")
-    assert(c:HolderPlaced("Walker") and c:HolderPlaced("Passer By") and not c:HolderPlaced("Far Friend"))
-    -- a battleground can mix worlds
-    inInstance = true
-    units.nameplate4 = { name = "Opponent" }
-    c:Fire("NAME_PLATE_UNIT_ADDED", "nameplate4")
-    hear(c, "Shouter", "TESTPING~1", "YELL")
-    assert(not c:HolderPlaced("Opponent") and not c:HolderPlaced("Shouter"))
-    inInstance = false
     for road, who in pairs({ GUILD = "Guildmate", SAY = "Neighbour", YELL = "Loud One", WHISPER = "Whisperer", CHANNEL = "Member", PARTY = "Party Member", RAID = "Raider" }) do
         hear(c, who, "TESTPING~1", road)
+        assert(c:HolderPlaced(who), who .. " reached us by " .. road .. " and should be placed")
     end
-    assert(c:HolderPlaced("Guildmate") and c:HolderPlaced("Neighbour") and c:HolderPlaced("Loud One"))
-    assert(not c:HolderPlaced("Whisperer") and not c:HolderPlaced("Member") and not c:HolderPlaced("Party Member") and not c:HolderPlaced("Raider"))
-    -- a test build from another world heard in guild chat: guild chat stops being proof
-    hear(c, "Wrong World", "WHO~1.1.6~!0,29,,", "GUILD")
-    hear(c, "Later Guildmate", "TESTPING~1", "GUILD")
-    assert(c.db.crossWorldRoads.GUILD == 1 and not c:HolderPlaced("Later Guildmate") and not c:HolderPlaced("Wrong World"))
-    assert(c:PlacedEvidenceText():find("reached us by: guild 1", 1, true), c:PlacedEvidenceText())
+    hear(c, "Local", "TESTPING~1", "GUILD") -- our own echo
+    assert(c.Count(c.db.placed) == 7)
+    -- a test build that says it is on another world: not placed, not heard, and taken off the list if it was on it
+    hear(c, "Wrong World", "TESTPING~1", "WHISPER")
+    assert(c:HolderPlaced("Wrong World"))
+    hear(c, "Wrong World", "WHO~1.1.6~!0,29,,", "WHISPER")
+    hear(c, "Wrong World", "TESTPING~1", "WHISPER")
+    assert(not c:HolderPlaced("Wrong World") and c.db.placed.wrongworld == nil and c.db.crossWorldRoads.WHISPER == 1 and c.otherWorldsHeard == 2)
+    assert(c:PlacedText():find("another world that reached us: whisper 1", 1, true), c:PlacedText())
+    assert(c:MergeRecord("a1", 1, 1001, 9, "Wrong World", T, false) == nil and fish(c, "a1")[1001] == nil, "their records wait like anyone's we cannot place")
 end)
 
-test("character IDs: the same number as ours places a player, in an instance too and from the channel's member list", function()
+test("half of each round of asks goes to anglers whose records are waiting, fewest tries first", function()
     local c = Client()
-    -- in a battleground only the ID counts
-    inInstance = true
-    units.nameplate1 = { name = "Same Realm", guid = "Player-6800-0000BBBB" }
-    units.nameplate2 = { name = "Other Realm", guid = "Player-6933-0000CCCC" }
-    units.nameplate3 = { name = "No Id" }
-    for i = 1, 3 do c:Fire("NAME_PLATE_UNIT_ADDED", "nameplate" .. i) end
-    assert(c:HolderPlaced("Same Realm") and not c:HolderPlaced("Other Realm") and not c:HolderPlaced("No Id"))
-    -- in the open world everyone seen is placed, and what their IDs say is counted
-    inInstance = false
-    units.mouseover = { name = "Walker", guid = "Player-6800-0000DDDD" }; c:Fire("UPDATE_MOUSEOVER_UNIT")
-    units.mouseover = { name = "Odd One", guid = "Player-6933-0000EEEE" }; c:Fire("UPDATE_MOUSEOVER_UNIT")
-    units.mouseover = { name = "Odd One", guid = "Player-6933-0000EEEE" }; c:Fire("UPDATE_MOUSEOVER_UNIT") -- counted once
-    assert(c:HolderPlaced("Walker") and c:HolderPlaced("Odd One"))
-    assert(c:PlacedEvidenceText():find("seen in the open world: 1 ours, 1 another number (6933 x1), 0 no ID", 1, true), c:PlacedEvidenceText())
-
-    -- the member list, read by 1.1.6's own code: the same call hands over the GUID
-    local members = {
-        { "Listed Here", "Player-6800-00001111" }, { "Listed-Hyphen", "Player-6800-00002222" },
-        { "Listed Elsewhere", "Player-6933-00003333" }, { "Listed Bare" }, { "Local", "Player-6800-0000AAAA" },
-    }
-    local saved = { GetChannelName, GetChannelDisplayInfo, GetNumDisplayChannels, SetSelectedDisplayChannel, C_ChatInfo.GetChannelRosterInfo }
-    GetChannelName = function() return 6, "TFLAnglers" end
-    GetNumDisplayChannels = function() return 2 end
-    GetChannelDisplayInfo = function(i)
-        if i == 1 then return "General", false, false, 1, 40, true, "CHANNEL_CATEGORY_WORLD" end
-        return "TFLAnglers", false, false, 6, #members, true, "CHANNEL_CATEGORY_CUSTOM"
+    function c:AnglerVersion() end
+    function c:MapID() return 1 end
+    function c:RequestPools() end
+    function c:RequestFrenzyObservations() end
+    c.db.settings.channel = true
+    c.db.anglerTips = {}
+    local known = {}
+    for i = 1, 6 do known[i] = { key = "known" .. i, name = "Known " .. i, at = os.time() - i } end
+    function c:AnglersSeen() local copy = {} for i, k in ipairs(known) do copy[i] = k end return copy end
+    -- three holders with records waiting: Big has two, the others one each
+    c:MergeRecord("a1", 1, 1001, 9, "Big Holder", T, false); c:MergeRecord("a2", 1, 1001, 8, "Big Holder", T, false)
+    c:MergeRecord("a1", 1, 1002, 7, "Small Holder", T, false); c:MergeRecord("a1", 1, 1003, 6, "Third Holder", T, false)
+    local pump = F.pump()
+    local function round()
+        wire = {}
+        local asked = c:AskKnownAnglers()
+        F.flush()
+        for _ = 1, 12 do F.advance(1); pump() end
+        local to = {}
+        for _, m in ipairs(wire) do if m.msg:find("~RASK~", 1, true) then to[#to + 1] = m.to end end
+        table.sort(to)
+        return asked, table.concat(to, ", ")
     end
-    local selected = {}
-    SetSelectedDisplayChannel = function(i) selected[#selected + 1] = i end
-    C_ChatInfo.GetChannelRosterInfo = function(index, k)
-        local m = index == 2 and members[k]
-        if m then return m[1], false, false, m[2] end
-    end
-    local ok, err = pcall(function()
-        c.db.settings.channel = true
-        c.discoveryJoin = { serverIn = GetTime() }
-        function c:AnglerVersion() end -- Census.lua's, for the round's choice of whom to ask
-        local sent = #wire
-        assert(c.MemberListRound(c) == true and selected[1] == 1 and selected[2] == 2, "the round should have asked the game for the list")
-        F.flush() -- the look a few seconds later
-        assert(c:HolderPlaced("Listed Here") and c:HolderPlaced("Listed Hyphen"), "members with our number should be placed")
-        assert(not c:HolderPlaced("Listed Elsewhere") and not c:HolderPlaced("Listed Bare"), "another number, or none, places nobody")
-        assert(c:PlacedEvidenceText():find("IDs in the channel list: 2 ours, 1 another number (6933 x1), 1 no ID", 1, true), c:PlacedEvidenceText())
-        assert(c:PlacedText():find("2 from the channel list", 1, true), c:PlacedText())
-        assert(#wire == sent, "reading the list sends nothing")
-    end)
-    GetChannelName, GetChannelDisplayInfo, GetNumDisplayChannels, SetSelectedDisplayChannel, C_ChatInfo.GetChannelRosterInfo = saved[1], saved[2], saved[3], saved[4], saved[5]
-    assert(ok, err)
-    -- a GUID the game will not let an addon read, or junk, is no ID
-    c:NoteMemberGUID("Strange", 12345); c:NoteMemberGUID("Stranger Still", "Creature-0-1-2-3")
-    assert(not c:HolderPlaced("Strange") and not c:HolderPlaced("Stranger Still"))
+    local asked, to = round()
+    assert(asked == 4 and to == "Big Holder, Known 1, Known 2, Small Holder", "asked " .. asked .. ": " .. to)
+    for _, m in ipairs(wire) do assert(m.road == "WHISPER" and m.prefix == "FishingLog") end
+    -- the next round, once the original's own fifteen minutes are up: the holder not yet tried, then the others again
+    F.advance(901)
+    asked, to = round()
+    assert(to:find("Third Holder", 1, true) and to:find("Big Holder", 1, true), to)
+    -- one of them answers: placed, records on the board, no longer asked for
+    hear(c, "Big-Holder", "RACK1~1~1~1~1.1.6")
+    assert(c:HolderPlaced("Big Holder") and fish(c, "a1")[1001].w == 9 and fish(c, "a2")[1001].w == 8 and c.db.unplaced.bigholder == nil)
+    -- holders who never answer are left alone after three asks in a session
+    for _ = 1, 4 do F.advance(901); round() end
+    F.advance(901)
+    asked, to = round()
+    assert(not to:find("Holder", 1, true) and asked == 4, "should be back to the original's own choice: " .. to)
+    assert(c:PlacedText():find("waiting holders asked", 1, true))
 end)
 
 test("placed anglers are this world's; what is waiting is the account's", function()
     local c = Client()
-    c:PlaceAngler("Here", "seen"); c:MergeRecord("a1", 1, 1001, 9, "Not Yet", T, false)
+    c:PlaceAngler("Here", "direct"); c:MergeRecord("a1", 1, 1001, 9, "Not Yet", T, false)
     assert(type(c.db.placed) == "table" and type(c.db.unplaced) == "table")
     local world = assert(loadfile("World.lua"))
     local w = { On = function() end, Print = function() end }
     world("TheFishingLogTest", w)
     local function has(list, key) for _, k in ipairs(list) do if k == key then return true end end return false end
     assert(has(w.WORLD_KEYS, "placed") and not has(w.ACCOUNT_KEYS, "placed"))
-    for _, key in ipairs({ "unplaced", "crossWorldRoads", "guidRealms" }) do
+    for _, key in ipairs({ "unplaced", "crossWorldRoads" }) do
         assert(has(w.ACCOUNT_KEYS, key) and not has(w.WORLD_KEYS, key), key)
     end
 end)
 
 test("/tfl placed recheck moves unplaced holders' records off the boards and loses nothing", function()
     local c = Client()
-    c:PlaceAngler("Old Friend", "seen"); c:PlaceAngler("Seen Once", "seen")
+    c:PlaceAngler("Old Friend", "direct"); c:PlaceAngler("Seen Once", "direct")
     c:MergeRecord("a1", 1, 1001, 9, "Old Friend", T, false)
     c:MergeRecord("a1", 1, 1002, 7, "Seen Once", T, false)
     c:MergeRecord("a1", 1, 1003, 5, "Local", T, false)
@@ -181,7 +151,7 @@ test("/tfl placed recheck moves unplaced holders' records off the boards and los
     assert(moved == 2 and holders == 1 and kept == 0, moved .. " moved from " .. holders) -- the all-time and the season entry
     assert(fish(c, "a1")[1001] == nil and fish(c, "a1")[1002] and fish(c, "a1")[1003], "only the unplaced holder's record should leave")
     assert(c.db.spots.a1.season[1001] == nil and c.Count(c.db.unplaced.oldfriend.r) == 1)
-    c:PlaceAngler("Old Friend", "seen")
+    c:PlaceAngler("Old Friend", "direct")
     assert(fish(c, "a1")[1001].w == 9 and c.db.spots.a1.season[1001].w == 9 and c.db.unplaced.oldfriend == nil)
 end)
 
@@ -210,7 +180,7 @@ end)
 test("an untouched 1.1.6 on the other end reads everything a test build sends it", function()
     local a, pumpA = Client("Tester")
     a:MergeRecord("a1", 1, 1001, 9, "Tester", T, false)
-    a:PlaceAngler("Absent Angler", "seen"); a:MergeRecord("a2", 1, 1002, 7, "Absent Angler", T, false)
+    a:PlaceAngler("Absent Angler", "direct"); a:MergeRecord("a2", 1, 1002, 7, "Absent Angler", T, false)
     a:MergeRecord("a3", 1, 1003, 5, "Never Placed", T, false) -- waiting: must not be passed on
     a:Whisper("Original", "WHO", "1.1.6")
     a.handlers.RASK(a, "Original", "ACK1", 1, 1, 1, "1.1.6") -- the original asks us for a sync: our book and tally go back

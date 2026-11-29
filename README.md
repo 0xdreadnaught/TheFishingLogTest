@@ -6,7 +6,7 @@ I use The Fishing Log and wanted to try some changes to it. This is my working c
 
 From build 29 it talks to the main addon, on the same channel and in the same message formats, so you sync with everyone who runs The Fishing Log. Builds before that only talked to each other. It keeps its own saved data, so your real log isn't touched.
 
-What it's trying to show is that realm leaderboards can be right for one region and rule set without everyone having to update first. The original can't tell a PvP angler's records from a Normal angler's. This build only puts a record on your boards once it can tell the angler who holds it is where you are. That makes the boards fill more slowly, and you'll see fewer names than the main addon shows.
+What it's trying to show is that realm leaderboards can be right for one region and rule set without everyone having to update first. The original can't tell a PvP angler's records from a Normal angler's. The one thing this build can tell about someone on the main addon is that an angler who is sharing with you right now is where you are. So it only puts a record on your boards once it has heard from the angler who holds it. That makes the boards fill more slowly, and you'll see fewer names than the main addon shows.
 
 ## What's different from 1.1.6
 
@@ -21,13 +21,12 @@ Everything here is on top of 1.1.6. I started from 1.1.4 and merged the original
 ### Who counts on your boards
 
 - The addon works out which region and rule set your character is on and says so at login.
-- An angler is placed on your region and rule set when there's a reason to say so. Another copy of the test build says where it is. Anyone else is placed when you see them out in the world, or hear from them in guild chat, say or yell.
-- The game gives every character an ID with a number in it, and the number is different on different rule sets (6800 on my Americas PvP character, 6933 on my Americas Normal one). When the game hands the addon an ID along with a name, the same number as yours places that angler. That covers players you see inside dungeons and battlegrounds, and everyone in the channel's member list if the game gives IDs there, which I haven't confirmed yet.
-- A record goes on your boards when the angler who holds it has been placed, whoever passed it to you. Until then it waits. Nothing is thrown away, and it shows up as soon as its holder is placed.
+- An angler is placed on your region and rule set when the addon hears from them directly: a sync, a record, a hello, anything their copy sends you.
+- A record goes on your boards when the angler who holds it has been placed. A record someone passes on for another angler waits until that angler is heard from. Nothing is thrown away, and it shows up as soon as they are.
 - Bounty scores and the XP list follow the same rule.
-- A whisper doesn't count as proof, and neither does a message on the channel, because I haven't checked whether those can cross rule sets. If they can't, this gets a lot faster.
-- Standing in a city helps. Everyone you walk past is placed, so their records go straight on when they arrive.
-- `/tfl placed` shows how many anglers are placed and how many records are waiting, and a second line with what the IDs it has seen say. `/tfl placed recheck` moves records that were already on your boards into the waiting list until their holders are placed.
+- When the addon asks anglers for a sync, half of the ones it asks each time are the anglers whose records are waiting. It sends no more whispers than the original does. Someone who doesn't answer three times is left alone until you log in again.
+- Another copy of the test build also says which region and rule set it is on. If one ever says it's somewhere else, it isn't placed, and `/tfl placed` counts it. That would mean messages can cross rule sets and the rule above is wrong, so I want to know.
+- `/tfl placed` shows how many anglers are placed and how many records are waiting. `/tfl placed recheck` moves records that were already on your boards into the waiting list until their holders are heard from.
 - Records, standings, bounties and events are kept apart for each region and rule set and swapped when you log in somewhere else. The original keeps one pile for the whole account.
 
 ### Record sync
@@ -74,15 +73,15 @@ Restart the game. A `/reload` won't find a new addon. In the AddOns list turn on
 
 The test build starts with an empty log. To bring yours over, log out, then copy `TheFishingLog.lua` to `TheFishingLogTest.lua` in `WTF\Account\YOURACCOUNT\SavedVariables`. Do the same in each character's `SavedVariables` folder.
 
-The original keeps one pile of other people's records for your whole account. If you copy that file, the test build files all of it under the region and rule set of the first character you log in. Type `/tfl placed recheck` afterwards to take everything the addon can't place off the boards until it can. Or copy only the character files, which hold your own journal, bests and XP.
+The original keeps one pile of other people's records for your whole account. If you copy that file, the test build files all of it under the region and rule set of the first character you log in. Type `/tfl placed recheck` afterwards to take everything off the boards until the addon has heard from its holder. Or copy only the character files, which hold your own journal, bests and XP.
 
 ## If you're testing
 
 At login the addon says which region and rule set it thinks you're on, for example "You are on Americas & Oceania, PvP". I've checked that on a PvP and a Normal character. Roleplay and Hardcore I haven't, so tell me if yours is wrong. If it says it couldn't tell, type `/tfl clientdiag` and send me the lines that start with "World".
 
-Your boards will look emptier than the main addon's. That's the point of the test: `/tfl placed` tells you how many records are waiting for their holder to be placed. If you see a name on a board that you know is on another rule set, that's the bug I most want to hear about.
+Your boards will look emptier than the main addon's. That's the point of the test: `/tfl placed` tells you how many records are waiting for their holder to be heard from. If you see a name on a board that you know is on another rule set, that's the bug I most want to hear about.
 
-The second line of `/tfl placed` helps me most. It says which ID number your character has, what numbers it has seen on other players and in the channel list, and whether a test build on another rule set ever reached you and how. If you have characters on two rule sets, run it on each.
+If the end of the `/tfl placed` line ever says a test build on another world reached you, send me that line.
 
 ## For the author
 
@@ -96,11 +95,9 @@ The version line is the original's on purpose. The build number is the `X-Build`
 
 It sends what 1.1.6 sends, with two additions. `WHO`, `HERE`, `RASK` and `RACK1` end with one extra field, `!<world>,<build>,<channel>,<refused>`, where the world is one base-36 character for region and rule set (`1` is Americas PvP). 1.1.6 ignores a field it has no name for, and the `!` lets this build find it if you add fields of your own later. The other addition is one message type, `MOVE`, which a copy sends in a finder channel it is leaving because the channel has been locked. 1.1.6 has no handler for it.
 
-The placing is `Placed.lua`, with one check in `MF:MergeRecord`, one in each bounty handler and one in `MF:XPStandings`. The region comes from `GetCurrentRegion()` and the rule set from the `PvPRuleset`, `RPRuleset` and `HardcoreRuleset` game rules (`World.lua`). I have seen it right on a PvP and a Normal character. Roleplay and Hardcore are read from the rule names.
+The placing is `Placed.lua`, with one line in the dispatcher, one check in `MF:MergeRecord`, one in each bounty handler and one in `MF:XPStandings`. `MF:AskKnownAnglers` gives two of its four asks to anglers whose records are waiting. The region comes from `GetCurrentRegion()` and the rule set from the `PvPRuleset`, `RPRuleset` and `HardcoreRuleset` game rules (`World.lua`). I have seen it right on a PvP and a Normal character. Roleplay and Hardcore are read from the rule names.
 
-The ID check is `UnitGUID` and the fourth value of `C_ChatInfo.GetChannelRosterInfo`, read where your member-list code already calls it. Only an equal number places anyone; a different one is counted and shown, in case one rule set has several.
-
-Two things it takes on trust: that a character name is unique within a region, and that the open world, guild chat, say and yell don't mix rule sets. If a test build on another rule set is ever heard on one of those, that road stops counting and `/tfl clientdiag` says so.
+It takes two things on trust: that a character name is unique within a region, and that an addon message can't reach you from a character on another rule set. I haven't been able to test the second. I tried placing players by the number in their GUID and it isn't the rule set, so that's gone.
 
 Record books from this build carry 20 records in 80 that belong to other anglers, and a tally is whispered with each book. Both are in the formats 1.1.6 already reads.
 

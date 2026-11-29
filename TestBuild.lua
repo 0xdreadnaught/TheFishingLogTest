@@ -9,8 +9,8 @@ local function Notice(self)
         .. "saved data. The main addon is The Fishing Log on CurseForge.")
         :format(build and build ~= "" and (" " .. build) or ""))
     if self.WorldLabel and self.worldKey and self.worldKey ~= "?" then
-        self:Print("You are on " .. self:WorldLabel() .. ". A record goes on the boards once the addon can tell its holder "
-            .. "is here too. |cffffd100/tfl placed|r shows what is waiting.")
+        self:Print("You are on " .. self:WorldLabel() .. ". A record goes on the boards once the addon has heard from its holder "
+            .. "directly. |cffffd100/tfl placed|r shows what is waiting.")
     else
         -- Without a world this copy cannot tell other test builds where it is, or file what it hears.
         self:Print("|cffff8040Couldn't tell which region and rule set this character is on,|r so its boards can't be trusted. "
@@ -393,7 +393,6 @@ function MF:WorldProbeLines()
         .. " | parked " .. Show(self.db and self.db.worlds and (function() local n = {} for k in pairs(self.db.worlds) do n[#n + 1] = k end table.sort(n) return table.concat(n, " ") end)() or "")
         .. " | other-world messages dropped " .. tostring(self.otherWorldsHeard or 0))
     if self.PlacedText then Line("placed", self:PlacedText()) end
-    if self.PlacedEvidenceText then Line("placed evidence", self:PlacedEvidenceText()) end
     Line("channel test heard", tostring(self.channelTestsHeard or 0) .. " from other players this session"
         .. " | last rate test heard: " .. (self.rateTestHeard and (self.rateTestHeard.n .. " of " .. tostring(self.rateTestHeard.total)) or "none"))
     Line("lock signals", "password-request event " .. (lockEvent and "exists" or "absent") .. " | seen: "
