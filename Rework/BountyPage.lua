@@ -13,9 +13,6 @@ local MF
 local P = {}
 ns.BountyPage = P
 local LEFT_W = 360
-local MIN_LEFT_W = 300 -- test build: the poster narrows to this before the standings are squeezed
-local TOP_ROWS = 100   -- test build: the standings list the first this many, then your own row
-local PLACE_W = 36     -- the place column is at least this wide ("1st"), and grows with the longest place shown
 local KIND_LABEL = { day = "TODAY'S BOUNTY", week = "THIS WEEK'S BOUNTY", month = "THIS MONTH'S BOUNTY" }
 
 -- The fish behind a standing, on mouse-over: a haul's three weights, or a collection's species
@@ -81,7 +78,8 @@ local function StandingRow()
     r.name:SetWordWrap(false)
     r.score = W:Label(r, "GameFontHighlight")
     r.score:SetPoint("RIGHT", -10, 0)
-    -- (Test build: no XP figure on the podium rows. "Podium pays" above the list says it once.)
+    r.xp = W:Label(r, "GameFontDisableSmall")
+    r.xp:SetPoint("RIGHT", r.score, "LEFT", -12, 0)
     return r
 end
 
@@ -91,8 +89,9 @@ local function Make(kind)
     if kind == "row" then return StandingRow() end
     local fr = CreateFrame("Frame")
     fr.text = W:Label(fr, "GameFontDisable")
-    fr.text:SetPoint("LEFT", 8, 0) -- tied to the row so a long note wraps instead of being cut at both ends
-    fr.text:SetPoint("RIGHT", -8, 0)
+    -- Both sides pinned so a longer note wraps inside the list.
+    fr.text:SetPoint("LEFT", 10, 0)
+    fr.text:SetPoint("RIGHT", -10, 0)
     fr.text:SetJustifyH("CENTER")
     return fr
 end
@@ -104,6 +103,7 @@ local function Fill(fr, it)
     fr.name:SetText(MF:ShortName(it.e.name))
     if me then fr.name:SetTextColor(1, 0.62, 0) else fr.name:SetTextColor(1, 1, 1) end
     fr.score:SetText(it.scoreText)
+    fr.xp:SetText(it.xp and ("+" .. it.xp .. " XP") or "")
     if me then
         fr.bg:SetColorTexture(1, 0.62, 0, 0.14)
     elseif it.place <= 3 then
@@ -112,55 +112,7 @@ local function Fill(fr, it)
     else
         fr.bg:SetColorTexture(1, 1, 1, it.index % 2 == 0 and 0.03 or 0)
     end
-    -- The place column is as wide as the longest place on the board; the name gets whatever the
-    -- place and the score leave.
-    local placeW = P.placeW or PLACE_W
-    fr.place:SetWidth(placeW)
-    fr.name:ClearAllPoints()
-    fr.name:SetPoint("LEFT", 10 + placeW + 4, 0)
-    fr.name:SetWidth(math.max(60, (fr:GetWidth() or 300) - (10 + placeW + 4) - (fr.score:GetStringWidth() or 60) - 10 - 12))
-end
-P.FillRow = Fill -- for the tests
-
--- What a standings row shows as the score. A count is shown bare ("17", not "17 species" or
--- "x17"): the bounty on the left already says what is being counted. Weights keep their unit.
-local function RowScore(kind, e)
-    local mode = MF:BountyFormat(kind)
-    if mode == "top3" or mode == "total" or mode == "heaviest" then
-        return MF:BountyScoreText(kind, e.weight, nil, e.specimen)
-    end
-    return tostring(math.floor(tonumber(e.weight) or 0))
-end
-
--- The rows of the standings list from the sorted standings: the first TOP_ROWS, then your own
--- row if you are further down. Returns the rows, how many anglers entered, and the width the
--- place column needs for the longest place shown.
-function P:StandingItems(kind, standings)
-    local items, mine = {}, nil
-    local place, last = 0, nil
-    for i, e in ipairs(standings) do
-        if e.weight ~= last then place, last = i, e.weight end
-        if i <= TOP_ROWS then
-            items[#items + 1] = { kind = "row", h = 28, e = e, place = place, index = i, scoreText = RowScore(kind, e) }
-        elseif not mine and MF:IsMe(e.name) then
-            mine = { kind = "row", h = 28, e = e, place = place, index = i, scoreText = RowScore(kind, e) }
-        end
-    end
-    if mine then
-        items[#items + 1] = { kind = "note", h = 18, text = "..." }
-        items[#items + 1] = mine
-    end
-    local widest = PLACE_W
-    local measure = self.measure
-    for _, it in ipairs(items) do
-        if it.kind == "row" and it.place > 3 then
-            local text = "#" .. it.place
-            local w = PLACE_W
-            if measure then measure:SetText(text) w = math.ceil(measure:GetStringWidth() or 0) + 2 end
-            if w > widest then widest = w end
-        end
-    end
-    return items, #standings, widest
+    fr.name:SetWidth(math.max(80, (fr:GetWidth() or 300) - 50 - 150))
 end
 
 -- A haul slot's frame in its fish's grade colour (orange for a specimen); gold when empty or ungraded
@@ -190,7 +142,6 @@ local function Slot(parent)
 end
 
 function P:Build(frame)
-    self.frame = frame
     -- Daily / Weekly / Monthly
     local strip = CreateFrame("Frame", nil, frame)
     strip:SetPoint("TOPLEFT")
@@ -293,14 +244,6 @@ function P:Build(frame)
     h:SetPoint("TOPLEFT", 4, -4)
     h.rule:SetPoint("TOPRIGHT", right, "TOPRIGHT", 0, -22)
     self.standHeader = h
-    -- Test build: what the podium pays has a line of its own, tied to both edges of the column,
-    -- so it wraps inside a narrow column. It used to follow "Standings" and ran out of the window.
-    self.payout = W:Label(right, "GameFontDisableSmall")
-    self.payout:SetPoint("TOPLEFT", 4, -30)
-    self.payout:SetPoint("TOPRIGHT", -4, -30)
-    self.payout:SetJustifyH("LEFT")
-    self.measure = W:Label(right, "GameFontNormal") -- never shown: measures the longest place for the column
-    self.measure:Hide()
 
     -- Your last result and the last winner sit at the foot of the poster, so
     -- the standings run the whole height of the page however long they get.
@@ -342,37 +285,12 @@ function P:Build(frame)
     end
 
     self.list = W:VList(right, Make, Fill)
-    self.list:SetPoint("TOPLEFT", 0, -48)
+    self.list:SetPoint("TOPLEFT", 0, -30)
     self.list:SetPoint("BOTTOMRIGHT", -14, 0)
 
     -- On a short journal the poster's own content (a haul's three slots
     -- especially) can reach down to the results; then they step aside.
     poster:HookScript("OnSizeChanged", function() P:FitResults() end)
-    frame:HookScript("OnSizeChanged", function() P:Layout() end)
-    self:Layout()
-end
-
--- Test build: the page was drawn for the whole width of the window. Beside the character it
--- has about two thirds of that, so the poster takes half the page, between MIN_LEFT_W and the
--- width it always had, and everything sized from the poster follows.
-function P:Layout()
-    local frame, poster = self.frame, self.poster
-    if not (frame and poster) then return end
-    local page = frame:GetWidth() or 0
-    if page <= 0 then return end
-    local w = math.max(MIN_LEFT_W, math.min(LEFT_W, math.floor(page * 0.5)))
-    if w == self.posterW then return end
-    self.posterW = w
-    poster:SetWidth(w)
-    poster.title:SetWidth(w - 40)
-    poster.rule:SetWidth(w - 50)
-    poster.divider:SetWidth(w - 40)
-    if self.results and self.results.rule then self.results.rule:SetWidth(w - 40) end
-    local step = math.min(104, math.floor((w - 24 - 96) / 2)) -- a haul's three slots stay inside the poster
-    for i, s in ipairs(poster.slots) do
-        s:ClearAllPoints()
-        s:SetPoint("TOP", poster.progress, "BOTTOM", (i - 2) * step, -10)
-    end
 end
 
 function P:FitResults()
@@ -451,9 +369,14 @@ function P:Refresh(state)
     end
 
     -- Standings
+    local items = {}
     local rewards = MF.BOUNTY_REWARDS and MF.BOUNTY_REWARDS[kind] or {}
-    local items, entered, placeW = self:StandingItems(kind, has and MF:BountyStandings(kind) or {})
-    self.entered, self.placeW = entered, placeW
+    local place, last = 0, nil
+    for i, e in ipairs(has and MF:BountyStandings(kind) or {}) do
+        if e.weight ~= last then place, last = i, e.weight end
+        items[#items + 1] = { kind = "row", h = 28, e = e, place = place, index = i, xp = rewards[place],
+            scoreText = MF:BountyScoreText(kind, e.weight, nil, e.specimen) }
+    end
     if #items == 0 then
         local few = has and MF.FewAnglersNote and MF:FewAnglersNote()
         items[1] = { kind = "note", h = few and 110 or 60, text = has and ("No entries yet. The podium is empty."
@@ -461,7 +384,8 @@ function P:Refresh(state)
     end
     self.items = items
     self.list:SetItems(items, true)
-    self.payout:SetText(rewards[1] and ("Podium pays %d / %d / %d XP"):format(rewards[1], rewards[2] or 0, rewards[3] or 0) or "")
+    self.standHeader:SetText(("Standings   |cffa0a0a0podium pays %s|r"):format(
+        rewards[1] and ("%d / %d / %d XP"):format(rewards[1], rewards[2] or 0, rewards[3] or 0) or ""))
 
     -- Your last result, and the last winner
     local res = self.results
@@ -510,14 +434,15 @@ J:AddPage({
     key = "bounty",
     match = function(state) return not state.recap and state.tab == "bounty" and state.subs ~= nil end,
     build = function(frame, tfl) MF = tfl P:Build(frame) end,
-    refresh = function(_, state) P:Layout() P:Refresh(state) P:FitResults() end,
+    refresh = function(_, state) P:Refresh(state) P:FitResults() end,
     subheading = function(state)
         local s = state.subs
         for _, sub in ipairs(s or {}) do if sub.key == s.current then return sub.label end end
         return ""
     end,
     count = function()
-        local n = P.entered or 0
+        local n = 0
+        for _, it in ipairs(P.items or {}) do if it.kind == "row" then n = n + 1 end end
         local text = n == 1 and "1 angler entered" or (n .. " anglers entered")
         if n > 0 and P.kind and Detailed(MF:BountyFormat(P.kind)) then text = text .. "  |cff858585- hover a name for their fish|r" end
         return text

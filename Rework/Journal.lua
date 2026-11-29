@@ -21,7 +21,7 @@ local host = CreateFrame("Frame")
 host:Hide()
 
 local ROW_H, FEATURED_H, HEADER_H, SPACER_H = 22, 26, 30, 10
-local MIN_W, MIN_H, MAX_W, MAX_H = 1140, 560, 1400, 1200
+local MIN_W, MIN_H, MAX_W, MAX_H = 760, 500, 1400, 1200
 local CONTENT_TOP = -60
 -- Our rows use a 12pt font where The Fishing Log's used 10pt. It wraps its notes to fit the width it
 -- thinks it has, so it is told it has a little less room than we really do.
@@ -480,7 +480,7 @@ end
 
 function J:ApplySize(reset)
     if not f then return end
-    local w = math.max(MIN_W, math.min(MAX_W, ns.db.journalW or 1140))
+    local w = math.max(MIN_W, math.min(MAX_W, ns.db.journalW or 900))
     local h = math.max(MIN_H, math.min(MAX_H, ns.db.journalH or 620))
     f:SetSize(w, h)
     if reset or not ns.db.journalPos then
@@ -491,51 +491,7 @@ function J:ApplySize(reset)
         f:ClearAllPoints()
         f:SetPoint(p[1], UIParent, p[2], p[3], p[4])
     end
-    self:LayoutWorkspace()
     self:SyncHost()
-end
-
--- The angler stays visible on every page. Reserve one third of the usable
--- width for the character and two thirds for the existing page renderers.
-function J:LayoutWorkspace()
-    if not (f and f.angler) then return end
-    local width = math.floor((f:GetWidth() - 48) / 3)
-    f.angler:SetWidth(width)
-    self:PlaceHeading()
-end
-
--- The count at the foot of every page ("12 entries", "0 anglers entered") is centred under the
--- page: halfway between the character panel and the window's right edge. If the page's own
--- buttons at the bottom left reach that far, it is centred in the room to their right.
-function J:PlaceCount()
-    local count, footer = self.count, f and f.footer
-    if not (count and footer) then return end
-    local width = footer:GetWidth() or 0
-    local text = count:GetStringWidth() or 0
-    local buttons = 0
-    for _, b in ipairs(f.actions or {}) do
-        if b:IsShown() then buttons = buttons + (buttons > 0 and 6 or 0) + (b:GetWidth() or 0) end
-    end
-    local x = 0
-    if buttons > 0 and width > 0 and (width - text) / 2 < buttons + 12 then
-        x = math.floor((buttons + 12) / 2) -- centre of what is left, measured from the footer's centre
-    end
-    if x == count.offsetX then return end
-    count.offsetX = x
-    count:ClearAllPoints()
-    count:SetPoint("BOTTOM", footer, "BOTTOM", x, 6)
-end
-
--- The page heading and the small note beside it read as one line, centred under the window
--- title. The title sits in the bar between the portrait and the close button, which is the
--- strip the drag handle covers, so that is what the heading is centred on.
-function J:PlaceHeading()
-    if not (f and f.heading) then return end
-    local width = f.heading:GetStringWidth() or 0
-    local note = f.subheading and f.subheading:GetText()
-    if note and note ~= "" then width = width + 10 + (f.subheading:GetStringWidth() or 0) end
-    f.heading:ClearAllPoints()
-    f.heading:SetPoint("TOPLEFT", f.drag or f, "TOP", -math.floor(width / 2 + 0.5), -32)
 end
 
 -- Keep The Fishing Log's own window the right size for its notes to wrap to our width, and sitting
@@ -557,15 +513,24 @@ function J:Build()
     -- The version in grey after the name, as the old journal had it, so screenshots show it
     local v = MF and ((MF.VersionLabel and MF.VersionLabel()) or (MF.Version and MF:Version())) -- (test build) with the build number
     f = W:Window("AnglersLodgeJournal", v and ("The Fishing Log  |cffa0a0a0v%s|r"):format(v) or "The Fishing Log",
-        1140, 620, ns.ICON)
+        780, 580, ns.ICON)
     f:SetScale(ns.db.scale or 1)
     f:SetFrameStrata("HIGH")
     f.onMoved = SavePosition
-    -- Either half of the heading changing moves the centre, whichever page set it.
-    for _, fs in ipairs({ f.heading, f.subheading }) do
-        local set = fs.SetText
-        fs.SetText = function(self, ...) set(self, ...) J:PlaceHeading() end
-    end
+
+    -- Rank and experience, top right
+    f.rank = W:Label(f, "GameFontNormal")
+    f.rank:SetPoint("TOPRIGHT", -16, -30)
+    f.rank:SetJustifyH("RIGHT")
+    f.xp = W:Bar(f, 200, 12, 0.58, 0.0, 0.55)
+    f.xp:SetPoint("TOPRIGHT", -14, -45)
+    f.xp.text:SetFontObject("GameFontHighlightSmall")
+    f.xp:EnableMouse(true)
+    W:Tip(f.xp, "Angler rank", function()
+        local xp = MF.cdb.profile.xp or 0
+        local _, name, nextXP = MF:RankFor(xp)
+        return ("%s, %d XP%s"):format(name, xp, nextXP and ("\n%d XP to the next rank."):format(nextXP - xp) or "\nThe top of the ladder.")
+    end)
 
     -- (No header buttons: the options and board toggle that sat by the XP bar
     -- are removed. Settings are on the minimap button, /tfl options and
@@ -578,13 +543,8 @@ function J:Build()
     f.ground = ground
     W:HideTopCorners(ground) -- they sat right under the sub-page tabs
 
-    f.angler = ns.AnglerPortrait:Create(f)
-    f.angler:SetPoint("TOPLEFT", ground, "TOPLEFT", 12, -8)
-    f.angler:SetPoint("BOTTOMLEFT", ground, "BOTTOMLEFT", 12, 8)
-    f.rank, f.xp = f.angler.rank, f.angler.xp
-
     local body = CreateFrame("Frame", nil, f)
-    body:SetPoint("TOPLEFT", f.angler, "TOPRIGHT", 16, 0)
+    body:SetPoint("TOPLEFT", ground, "TOPLEFT", 12, -8)
     body:SetPoint("BOTTOMRIGHT", ground, "BOTTOMRIGHT", -12, 8)
     f.body = body
 
@@ -681,15 +641,9 @@ function J:Build()
         b:Hide()
         f.actions[i] = b
     end
-    -- Test build: the count sat in the bottom right corner, under the window's corner piece.
-    -- It is centred under the page instead (see PlaceCount), whichever page sets it.
     self.count = W:Label(footer, "GameFontDisableSmall")
-    self.count:SetWordWrap(false)
-    self.count:SetPoint("BOTTOM", 0, 6)
+    self.count:SetPoint("BOTTOMRIGHT", -4, 6)
     f.footer = footer
-    local setCount = self.count.SetText
-    self.count.SetText = function(fs, ...) setCount(fs, ...) J:PlaceCount() end
-    footer:HookScript("OnSizeChanged", function() J:PlaceCount() end)
 
     -- The list
     local list = BuildList(body)
@@ -787,8 +741,6 @@ function J:Build()
         ns.db.journalW, ns.db.journalH = math.floor(f:GetWidth() + 0.5), math.floor(f:GetHeight() + 0.5)
         SavePosition()
         J:SyncHost()
-        J.lastSig = nil
-        J:Render()
     end)
 
     -- OnShow/OnHide also fire when the whole interface hides and returns (Alt-Z, cinematics):
@@ -809,10 +761,6 @@ function J:Build()
         if win and win:IsShown() and not J.closing then win:Hide() end
     end)
 
-    f:SetScript("OnSizeChanged", function()
-        J:LayoutWorkspace()
-        J.lastSig = nil
-    end)
     self:ApplySize()
     return f
 end
@@ -1041,7 +989,6 @@ function J:SetAction(b, label, fn)
     b:SetText(label)
     b:SetWidth(math.max(90, (b:GetFontString() and b:GetFontString():GetStringWidth() or 60) + 28))
     b:Show()
-    J:PlaceCount()
 end
 
 -- ---------------------------------------------------------------------------
@@ -1127,7 +1074,16 @@ function J:Header()
         f.heading:SetText(TabLabel(key))
     end
     for _, b in ipairs(f.tabs) do PaintTab(b, b.key == key) end
-    f.angler:RefreshRank()
+    local xp = MF.cdb and MF.cdb.profile and MF.cdb.profile.xp or 0
+    local idx, name, nextXP = MF:RankFor(xp)
+    f.rank:SetText(name or "")
+    local ladder = MF.Ladder and MF:Ladder()
+    local floor = ladder and ladder[idx] and ladder[idx].xp or 0
+    if nextXP then
+        f.xp:Set(xp - floor, nextXP - floor, ("%d / %d XP"):format(xp, nextXP))
+    else
+        f.xp:Set(1, 1, ("%d XP"):format(xp))
+    end
 end
 
 -- The Fishing Log just drew a page: draw ours

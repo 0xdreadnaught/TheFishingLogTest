@@ -6,6 +6,22 @@ CurseForge. This build only sees anglers who run the test build.
 Folder: TheFishingLogTest. Version line stays 1.1.4; the build number is the
 X-Build line in the toc and shows in the journal title and diagnostics.
 
+Build 28 - back to the original's pages
+- This build is now only about how the addon talks to other players and
+  builds its boards. Everything that changed how a page looks or reads is
+  taken out again, and those files are the original's 1.1.6, byte for byte:
+  - the character panel on the left of the journal (build 1) and the world
+    heading on it (build 9); the journal is 900 wide by default again;
+  - centred page headings and page count (builds 11 and 14);
+  - the Bounty, Frenzies and Goals layouts and the standings rows
+    (builds 11 to 15);
+  - the logbook rule that hid waters with no fish (build 11). The logbook
+    lists every water you passed through again, as the original does.
+- Kept: the network split, record sync fixes, sync alerts and reports, region
+  and rule set handling, the locked-channel handling, the tester commands,
+  and the build number in the window title.
+- A file left the toc (Rework\AnglerPortrait.lua): restart the game.
+
 Build 27 - rebuilt on the original's 1.1.6
 - The original's 1.1.5 and 1.1.6 are merged in whole: the Tacklebox, Fishing
   Permits, the one-button cast, the member-list scan, anglers passing each

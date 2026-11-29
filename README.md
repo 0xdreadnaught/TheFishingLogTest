@@ -8,19 +8,13 @@ It only talks to other copies of the test build, so your realm is going to look 
 
 ## What's different from 1.1.6
 
-Everything here is on top of 1.1.6. I started from 1.1.4 and merged the original's 1.1.5 and 1.1.6 in when they came out, so the Tacklebox, Fishing Permits and the rest of those releases are all here. The build by build notes are in [CHANGES.txt](CHANGES.txt).
+Everything here is on top of 1.1.6. I started from 1.1.4 and merged the original's 1.1.5 and 1.1.6 in when they came out, so the Tacklebox, Fishing Permits and the rest of those releases are all here. It only changes how the addon talks to other players and what it does with what it hears. The pages look and work like the original's. Earlier builds had a character panel and some layout changes; I took those out in build 28. The build by build notes are in [CHANGES.txt](CHANGES.txt).
 
 ### It's a separate addon
 
 - It installs as "The Fishing Log (Test)" in its own folder with its own saved data. The version is the original's, 1.1.6, with a build number next to it.
 - It has its own message prefix, finder channel and save macros ("TFL Test 1" to "TFL Test 4"), so it can't see the main addon and doesn't touch its macros.
 - A chat message at login says it's the test build. It also tells you once if it hears from someone on a newer build than yours.
-
-### Character panel
-
-- Your character stays on the left third of the journal, wearing your saved fishing outfit. Drag to turn it, scroll to zoom.
-- Above it is the region and rule set you're on and your rank there. Below it are your title and XP bar.
-- The pages use the right two thirds.
 
 ### Record sync
 
@@ -35,17 +29,6 @@ Everything here is on top of 1.1.6. I started from 1.1.4 and merged the original
 - Records, standings, bounties and events are kept apart for each one and swapped when you log in somewhere else. The original keeps one pile for the whole account.
 - Every message carries a one character code for the sender's region and rule set. Anything from a different one is ignored.
 - If it can't tell where you are, it says so and syncs nothing.
-
-### Logbook
-
-- A water is only listed for a session if you caught a fish there. The original also lists every water you passed through, with 0 fish.
-
-### Pages
-
-- Page headings are centred under the window title. The page count is centred under the right hand page, where it used to sit in the bottom right corner behind the frame.
-- Bounty: the poster is narrower and the standings stay inside the panel. Rows show the count on its own without the podium XP repeated, and the list stops at the top 100 plus your own row.
-- Frenzies: the strip at the top has fixed places for the active count, the next frenzy and the countdown, so it stops moving around. "Active now" is now "Active", the search box is wider, and the "N more start in the next hour" line is gone.
-- Goals: the fish picker and the goal list fit the page.
 
 ### When the finder channel is locked
 

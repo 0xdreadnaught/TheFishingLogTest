@@ -17,5 +17,4 @@ function walk(dir) {
 walk(root);
 const files = fs.readFileSync(path.join(root, 'TheFishingLogTest.toc'),'utf8').split(/\r?\n/).filter(line=>line && !line.startsWith('#'));
 for (const file of files) if (!fs.existsSync(path.join(root, file))) throw new Error(`Missing TOC file: ${file}`);
-if (files.indexOf('Rework\\AnglerPortrait.lua') > files.indexOf('Rework\\Journal.lua')) throw new Error('Portrait must load before journal');
-console.log(`PASS: ${count} Lua files parse as Lua 5.1; all ${files.length} TOC entries exist and portrait loads before journal`);
+console.log(`PASS: ${count} Lua files parse as Lua 5.1; all ${files.length} TOC entries exist`);

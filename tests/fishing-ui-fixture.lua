@@ -103,5 +103,5 @@ function MF:Ladder() return {{xp=0},{xp=10000}} end
 function MF:OpenFishingOutfit() self.outfitOpened=true end
 local function load(name) assert(loadfile(""..name))("TheFishingLogTest",MF) end
 load("Rework/Core.lua");MF.Rework.db={sounds=false,animations=false,journalW=900,journalH=500}
-load("Rework/Widgets.lua");load("Rework/AnglerPortrait.lua")
+load("Rework/Widgets.lua")
 return { MF=MF, load=load, methods=methods, frames=frames, setTime=function(t) now=t end }
