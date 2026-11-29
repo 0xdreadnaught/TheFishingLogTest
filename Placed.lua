@@ -244,7 +244,29 @@ function MF:PlacedText()
             #roads > 0 and table.concat(roads, ", ") or "none")
 end
 
+-- Builds 29 and 30 placed anglers by sight and by character ID. Lists made that way are
+-- emptied once, in every world, so that everyone on them has been heard from directly.
+-- No record is lost: anything on a board stays there (/tfl placed recheck is the player's
+-- choice), and anything waiting keeps waiting.
+local RULE = 2
+function MF:ResetPlacedForRule()
+    local db = self.db
+    if not db or db.placedRule == RULE then return false end
+    db.placedRule = RULE
+    local had = type(db.placed) == "table" and next(db.placed) ~= nil
+    db.placed = {}
+    for _, parked in pairs(type(db.worlds) == "table" and db.worlds or {}) do
+        if type(parked) == "table" and type(parked.placed) == "table" then
+            had = had or next(parked.placed) ~= nil
+            parked.placed = {}
+        end
+    end
+    db.guidRealms = nil -- build 30's measurement
+    return had
+end
+
 MF:On("TFL_LOGIN", function(self)
+    self:ResetPlacedForRule()
     -- This character is in its own world: its records count on its alts' boards here.
     if self.me then
         local key = self:AnglerKey(self.me)

@@ -33,6 +33,8 @@ MF.ACCOUNT_KEYS = {
     "settings", "world", "worlds", "freshStart", "launchReset", "clearLaunchMacros", "lastSeen", "lastVersion",
     "debug", "welcomed", "invitesOpenDefault", "macroNoticeShown", "castClashTold", "whisperRealm",
     "unplaced", "crossWorldRoads", -- (build 29) Placed.lua: records waiting for their holder, and one measurement
+    "placedRule", -- (build 32) which rule the placed lists were built under
+    "guidRealms", -- (builds 29 to 31, retired) cleared at login
     "quietStartNoted", -- (1.1.6) the "you've heard from few anglers" line has been shown once
     "legacy", "legacyClaimedBy", "fishNames", "catchTrace", "peers",
     "profile", "records", "history", "caughtIn", "gear", -- pre-0.6.4 account-wide log, moved to legacy on load

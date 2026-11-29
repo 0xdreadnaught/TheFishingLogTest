@@ -126,6 +126,23 @@ test("half of each round of asks goes to anglers whose records are waiting, fewe
     assert(c:PlacedText():find("waiting holders asked", 1, true))
 end)
 
+test("lists built by sight or character ID are emptied once, in every world; boards and waiting records stay", function()
+    local c = Client()
+    c.db.placedRule = nil
+    c.db.placed = { seenonce = 5, seentwice = 6 }
+    c.db.worlds = { ["US-Normal"] = { placed = { seenthere = 7 }, spots = { a9 = { fish = {} } } } }
+    c.db.guidRealms = { ["US-PvP"] = "6800" }
+    c:MergeRecord("a1", 1, 1001, 9, "Seen Once", T, false) -- placed under the old rule: on the board
+    c:MergeRecord("a1", 1, 1002, 9, "Never Seen", T, false) -- waiting
+    assert(c:ResetPlacedForRule() == true)
+    assert(next(c.db.placed) == nil and next(c.db.worlds["US-Normal"].placed) == nil and c.db.worlds["US-Normal"].spots.a9 and c.db.guidRealms == nil)
+    assert(fish(c, "a1")[1001].h == "Seen Once" and c.db.unplaced.neverseen, "nothing on a board or waiting is touched")
+    assert(not c:HolderPlaced("Seen Once") and c:HolderPlaced("Local"))
+    -- once only
+    hear(c, "Heard Since", "RTALLY~1:1")
+    assert(c:ResetPlacedForRule() == false and c:HolderPlaced("Heard Since"))
+end)
+
 test("placed anglers are this world's; what is waiting is the account's", function()
     local c = Client()
     c:PlaceAngler("Here", "direct"); c:MergeRecord("a1", 1, 1001, 9, "Not Yet", T, false)

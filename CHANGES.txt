@@ -6,6 +6,15 @@ CurseForge. This build only sees anglers who run the test build.
 Folder: TheFishingLogTest. Version line stays 1.1.4; the build number is the
 X-Build line in the toc and shows in the journal title and diagnostics.
 
+Build 32 - placed lists from builds 29 and 30 are emptied once
+- Anglers placed by sight or by character ID under builds 29 and 30 were
+  still on the placed lists. At the first login on this build the lists are
+  emptied, for every region and rule set on the account, so that everyone on
+  them has been heard from directly.
+- No record is touched: what is on a board stays (/tfl placed recheck is
+  still the player's choice), and what is waiting keeps waiting.
+- Not seen in game. A /reload is enough.
+
 Build 31 - placed means heard from directly
 - The rule is now the one thing that can be told about a player on the
   original: an angler who is sharing with us right now is in our world. An
