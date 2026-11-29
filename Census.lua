@@ -13,21 +13,15 @@ local function Version()
     return (get and get(MF.ADDON, "Version")) or "?"
 end
 MF.Version = Version
--- Test build: the build number goes out as the last field of WHO and HERE, so a tester on an
--- older build can be told there is a newer one (TestBuild.lua, NoteBuild). Appended at the
--- end, which is the one safe change to these formats: a client that doesn't know the field
--- reads the ones before it and ignores the rest. "" when the toc has no X-Build.
+-- Test build: the build number from the toc (X-Build). It goes out in the tag a test build
+-- ends some messages with (Placed.lua), so a tester on an older build can be told there is
+-- a newer one (TestBuild.lua, NoteBuild). "" when the toc has no X-Build.
 local function Build()
     local get = (C_AddOns and C_AddOns.GetAddOnMetadata) or GetAddOnMetadata
     local build = get and get(MF.ADDON, "X-Build")
     return type(build) == "string" and build:match("^%d+$") or ""
 end
 MF.BuildNumber = Build
--- Test build: after the build number, the finder channel the sender is in (Comm.lua,
--- "A locked channel"), so copies kept out of the usual one can find where the others went.
-local function Finder() return MF.FinderChannelForWire and MF:FinderChannelForWire() or "" end
--- And after that, which of the addon's channel names refused the sender lately.
-local function Refused() return MF.RefusedChannelsForWire and MF:RefusedChannelsForWire() or "" end
 -- The version with the test build number from the toc (X-Build), for display.
 function MF.VersionLabel()
     local get = (C_AddOns and C_AddOns.GetAddOnMetadata) or GetAddOnMetadata
@@ -73,13 +67,13 @@ function MF:RequestCensus(quiet)
     local now=GetTime()
     if now-censusRequestedAt>=30 then
         censusRequestedAt=now
-        self:SendWide("WHO", Version(), Build(), Finder(), Refused())
+        self:SendWide("WHO", Version())
         if not self.CUSTOM_CHANNEL_SUPPORTED then
             self:Fire("TFL_ROSTER_SYNC")
             local peers={}
             for _,p in pairs(self:RecentCensusPlayers()) do peers[#peers+1]=p end
             table.sort(peers,function(a,b) return a.confirmedAt>b.confirmedAt end)
-            for i=1,math.min(2,#peers) do self:Whisper(peers[i].name,"WHO",Version(),Build(),Finder(),Refused()) end
+            for i=1,math.min(2,#peers) do self:Whisper(peers[i].name,"WHO",Version()) end
         end
     end
     if not quiet then
@@ -126,19 +120,16 @@ end
 
 -- Since 1.0.8 the asker says its version too, so an angler who has just
 -- updated is known to have updated before their first new record arrives.
-function MF.handlers.WHO(self, sender, version, build, finder, refused)
-    if self.NoteBuild then self:NoteBuild(sender, build) end
-    if self.NotePeerRefusals then self:NotePeerRefusals(sender, refused, finder) end
-    if self.NotePeerChannel then self:NotePeerChannel(sender, finder) end
+function MF.handlers.WHO(self, sender, version)
     if self.ValidVersion(version) then self:NoteSeen(sender, version) end
     local whisper=self.lastRoad=="WHISPER"
     self:ReplyOnce("who:" .. self:AnglerKey(sender), 0, 6, function()
         if whisper then
             self:Whisper(sender,"HERE",Version(),self:MyRank(),self:MapID(),self:MyFaction(),
-                self.cdb.profile.xp or 0,self:MyGuild(),self:TotalFishCaught(),self:CountingFloor(),Build(),Finder(),Refused())
+                self.cdb.profile.xp or 0,self:MyGuild(),self:TotalFishCaught(),self:CountingFloor())
         else
             self:SendWide("HERE", Version(), self:MyRank(), self:MapID(), self:MyFaction(),
-                self.cdb.profile.xp or 0, self:MyGuild(), self:TotalFishCaught(), self:CountingFloor(), Build(), Finder(), Refused())
+                self.cdb.profile.xp or 0, self:MyGuild(), self:TotalFishCaught(), self:CountingFloor())
         end
     end)
 end
@@ -167,10 +158,7 @@ function MF:NoteProgression(sender, xp, fish)
     self:RefreshJournal()
 end
 
-function MF.handlers.HERE(self, sender, version, rank, mapID, faction, xp, guild, fish, floor, build, finder, refused)
-    if self.NoteBuild then self:NoteBuild(sender, build) end
-    if self.NotePeerRefusals then self:NotePeerRefusals(sender, refused, finder) end
-    if self.NotePeerChannel then self:NotePeerChannel(sender, finder) end
+function MF.handlers.HERE(self, sender, version, rank, mapID, faction, xp, guild, fish, floor)
     -- The oldest version they still count, appended in 1.0.8.
     self:NoteCountingFloor(sender, version, floor)
     self:NoteProgression(sender, xp, fish)

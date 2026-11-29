@@ -6,6 +6,46 @@ CurseForge. This build only sees anglers who run the test build.
 Folder: TheFishingLogTest. Version line stays 1.1.4; the build number is the
 X-Build line in the toc and shows in the journal title and diagnostics.
 
+Build 29 - talks to the original addon; a record counts once its holder is placed
+DIFFERS FROM THE ORIGINAL, and from every earlier test build.
+- This build is on the original's network: its message prefix (FishingLog),
+  its channel (TFLAnglers) and its envelope (LIVE1). Builds 4 to 28 had their
+  own and heard only each other; they do not hear this build, and it does not
+  hear them.
+- The original does not say which region and rule set a player is on, and it
+  keeps one pile of records per account. So a record is put on this world's
+  boards only once its HOLDER has been placed here (Placed.lua):
+  - a copy of the test build says where it is;
+  - anyone else is placed when this character sees them in the open world
+    (mouseover, target, nameplate, party member in sight), or hears them in
+    guild chat, say or yell;
+  - a whisper or a channel message is not proof. Whether those cross rule
+    sets has not been measured.
+  Until then the record waits, for the whole account, and is merged the
+  moment its holder is placed. Bounty scores from an unplaced angler are not
+  stored (they come round again), and the XP list shows placed anglers only.
+- /tfl placed shows who is placed and what is waiting. /tfl placed recheck
+  moves records already on this world's boards into the waiting list until
+  their holders are placed; nothing is deleted. Records from before this
+  build stay on the boards until that is typed.
+- A test build's region, rule set, build number, finder channel and refused
+  channel names now ride in ONE marked field on the end of WHO, HERE, RASK
+  and RACK1: !<world>,<build>,<channel>,<refused>. WHO and HERE are otherwise
+  the original's again. A sender whose tag names another world is dropped
+  and counted, and the road they arrived by is kept for /tfl clientdiag:
+  that is the measurement of which roads cross rule sets. If one arrives by
+  guild, say or yell, that road stops placing anyone.
+- The /tfl channeltest probes send on a prefix of their own (FishingLogTest)
+  that the original never registers.
+- At login the test build's old channel (TheFishingLogTest) is left, as the
+  original leaves its own old one.
+- Podium faces use the original's prefix again (Rework\RealmPage.lua is the
+  original's file).
+- Checked against the original only in the tests: an untouched copy of
+  1.1.6's Comm.lua and Records.lua is fed everything this build sends and
+  reads all of it without error. Nothing here has run in game.
+- A file joined the toc (Placed.lua): restart the game.
+
 Build 28 - back to the original's pages
 - This build is now only about how the addon talks to other players and
   builds its boards. Everything that changed how a page looks or reads is

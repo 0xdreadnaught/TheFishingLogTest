@@ -299,7 +299,7 @@ local PAGES = {
     { key = "tooltipPlayers", label = "Angler rank on player tooltips" },
     { kind = "head", text = "The realm" },
     { key = "channel", label = "Discover anglers across the realm",
-      desc = "Joins the " .. tostring(MF and MF.CHANNEL_BASE or "TheFishingLogTest") .. " channel, kept out of your chat.",
+      desc = "Joins the " .. tostring(MF and MF.CHANNEL_BASE or "TFLAnglers") .. " channel, kept out of your chat.",
       onChange = function(on) if on then MF:JoinChannel() else MF:LeaveChannel() end end },
 } },
 

@@ -190,6 +190,12 @@ function MF:MergeRecord(key, mapID, itemID, w, holder, t, spec)
     -- Caught after the holder's version stopped counting (Eligibility.lua).
     -- Records from before then stand.
     if not self:AnglerCounts(holder, t) then return Refuse(self, "holder's version no longer counts", holder, itemID, w, t) end
+    -- (test build, Placed.lua) A record counts for this region and rule set only once its
+    -- holder has been placed here. Until then it waits, and is merged when they are.
+    if self.HolderPlaced and not self:HolderPlaced(holder) then
+        self:HoldRecord(key, mapID, itemID, w, holder, t, spec)
+        return Refuse(self, "holder not placed in this world yet", holder, itemID, w, t)
+    end
     self:NoteSpotLabelEvidence(holder,t)
 
     local s = self:Spot(key, true, mapID)

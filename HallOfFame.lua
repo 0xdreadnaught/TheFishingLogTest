@@ -169,7 +169,10 @@ function MF:XPStandings(onlyGuild)
     end
     Add(self.me, self.cdb.profile.xp or 0, self:TotalFishCaught(), GetServerTime(), GetServerTime())
     for key, seen in pairs(self.db.anglersSeen) do
-        if not self:IsMe(key) then Add(seen.name or key, seen.tflXP, seen.tflFish, seen.tflXPAt, seen.tflFishAt) end
+        -- (test build) only anglers placed on this region and rule set: Placed.lua
+        if not self:IsMe(key) and (not self.HolderPlaced or self:HolderPlaced(seen.name or key)) then
+            Add(seen.name or key, seen.tflXP, seen.tflFish, seen.tflXPAt, seen.tflFishAt)
+        end
     end
     table.sort(list, function(a, b)
         if a.xp ~= b.xp then return a.xp > b.xp end

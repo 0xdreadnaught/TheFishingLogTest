@@ -747,6 +747,7 @@ local function Take(self, holder, kind, period, weight, side, answering)
     if not holder or holder == "" then return end
     if kind == "day" and side and side ~= self:MySide() then return end
     if not self:AnglerCounts(holder) then return end -- Eligibility.lua
+    if self.HolderPlaced and not self:HolderPlaced(holder) then return end -- (test build) not placed in this world yet: Placed.lua
     local _, id = self:Bounty(kind, period)
     -- A score for a different fish is not a score in this contest. The
     -- sender has to say which, and one too old to say is taken at its

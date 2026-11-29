@@ -21,16 +21,21 @@
 --   Curve:    SKREQ SKUP (where skill comes up)         (Guide.lua)
 local _, MF = ...
 
--- Test build: its own message prefix and finder channel, so it only ever talks to
--- other copies of this build. Upstream values: "FishingLog" and "TFLAnglers" (1.1.6 moved
--- there from "TheFishingLog", which the server had come to refuse some players outright:
--- NOT_ALLOWED_IN_CHANNEL on every join, and no member list).
-MF.PREFIX = "FishingLogTest"
-MF.CHANNEL = "TheFishingLogTest"
+-- Test build 29 on: the original's prefix and channel. This copy talks to the original
+-- addon, in the original's formats. What it adds rides where the original does not look:
+-- a marked last field on a few messages (Placed.lua) and one message type of its own (MOVE).
+-- Builds 4 to 28 used "FishingLogTest" and "TheFishingLogTest" and heard only each other.
+MF.PREFIX = "FishingLog"
+MF.TEST_PREFIX = "FishingLogTest" -- the /tfl channeltest probes only (TestBuild.lua): the original never registers it
+-- The channel anglers meet in: its member list is how The Fishing Log finds
+-- anglers outside your guild. 1.1.6 moved here from TheFishingLog, which the
+-- server had come to refuse some players outright (NOT_ALLOWED_IN_CHANNEL on
+-- every join, and no member list), while a fresh channel lists its members.
+MF.CHANNEL = "TFLAnglers"
 MF.CHANNEL_BASE = MF.CHANNEL -- MF.CHANNEL moves to CHANNEL_BASE .. 2, 3, ... while a name is locked (see "A locked channel")
--- Upstream leaves its earlier channel at login. The test build has no earlier name of its
--- own, and the original's channels are not its to leave.
-MF.OLD_CHANNELS = {}
+-- Channels of earlier versions, left once at login so they don't hold one of
+-- your channel slots. The second is the test build's own from builds 4 to 28.
+MF.OLD_CHANNELS = { "TheFishingLog", "TheFishingLogTest" }
 -- Forever rejects addon sends over custom channels.
 MF.CUSTOM_CHANNEL_SUPPORTED = false
 local SEP = "~"
@@ -145,7 +150,10 @@ local function Enqueue(dist, target, msg, priority)
         end
         table.insert(queue, at, item)
     end
-    if GetServerTime()>=MF.FRESH_START then msg=strjoin(SEP,"LIVE2",MF.FRESH_START,MF.worldCode or "?",msg) end
+    -- (test build) region, rule set and build ride as a marked last field on a few messages;
+    -- the original ignores a field it has no name for (Placed.lua).
+    if MF.TAGGED_KINDS and MF.TAGGED_KINDS[msg:match("^([^~]+)")] and MF.WorldTag then msg = msg .. SEP .. MF:WorldTag() end
+    if GetServerTime()>=MF.FRESH_START then msg=strjoin(SEP,"LIVE1",MF.FRESH_START,msg) end
     if #msg <= MAX_LEN then
         local item = { dist = dist, target = target, msg = msg, at = GetTime(), kind = kind }
         Insert(item)
@@ -197,7 +205,7 @@ end
 function MF:BountySyncPending()
     for _, item in ipairs(queue) do
         local kind = item.msg:match("^([^~]+)")
-        if kind=="LIVE2" then local _,_,_,body=strsplit(SEP,item.msg,4) kind=body and body:match("^([^~]+)") end
+        if kind=="LIVE1" then local _,_,body=strsplit(SEP,item.msg,3) kind=body and body:match("^([^~]+)") end
         if kind == "BREQ2" or kind == "BREQ4" or kind == "QBASK1" then return true end
     end
     return false
@@ -456,7 +464,7 @@ end)
 -- player's screen each time the addon retries. Seen in game on 1.60.1: the client fires
 -- CHANNEL_PASSWORD_REQUEST with the channel's name, then a WRONG_PASSWORD channel notice.
 --
--- So: close the box, stop asking for that name, and use the next one: TheFishingLogTest2,
+-- So: close the box, stop asking for that name, and use the next one: TFLAnglers2,
 -- then 3, up to FALLBACKS. Every copy walks the same list, so everyone ends up in the lowest
 -- name that is open. Record sync by whisper, guild and group does not depend on any of this.
 --
@@ -813,7 +821,7 @@ function MF:AnnounceMove(old, new)
     local send = C_ChatInfo and C_ChatInfo.SendAddonMessage
     if type(id) ~= "number" or id <= 0 or not from or not to or type(send) ~= "function" then return false end
     -- Straight to the client: the queue's channel road is switched off (CUSTOM_CHANNEL_SUPPORTED).
-    local msg = strjoin(SEP, "LIVE2", self.FRESH_START, self.worldCode or "?", "MOVE", from, to)
+    local msg = strjoin(SEP, "LIVE1", self.FRESH_START, "MOVE", from, to)
     self.movesAnnounced = (self.movesAnnounced or 0) + 1
     return (pcall(send, self.PREFIX, msg, "CHANNEL", id))
 end
@@ -846,8 +854,7 @@ local function Stranded(self)
         and (not Joined(self.CHANNEL) or SpareSuffix(self.CHANNEL) ~= nil) and true or false
 end
 local function AskWhere(self, name)
-    self:Whisper(name, "WHO", self.Version and self.Version() or "?", self.BuildNumber and self.BuildNumber() or "",
-        self:FinderChannelForWire(), self:RefusedChannelsForWire())
+    self:Whisper(name, "WHO", self.Version and self.Version() or "?") -- the tag (Placed.lua) carries our channel
 end
 local metAt, metCount = -math.huge, 0
 function MF:MetPeer(sender)
@@ -1139,8 +1146,7 @@ function MF:PingNamedChannel(channel, ...)
         if not id then return nil end
     end
     local msg = strjoin(SEP, ...)
-    -- (test build) the same envelope as every other send: LIVE2 and the world
-    if GetServerTime() >= self.FRESH_START then msg = strjoin(SEP, "LIVE2", self.FRESH_START, self.worldCode or "?", msg) end
+    if GetServerTime() >= self.FRESH_START then msg = strjoin(SEP, "LIVE1", self.FRESH_START, msg) end
     local ok, result = pcall(C_ChatInfo.SendAddonMessage, self.PREFIX, msg, "CHANNEL", id)
     return id, ok and result or ("an error: " .. tostring(result))
 end
@@ -1217,16 +1223,27 @@ function MF:SyncTransfersPending()
 end
 
 local function Dispatch(self, sender, text)
-    local envelope,epoch,world,body=strsplit(SEP,text,4)
+    local envelope,epoch,body=strsplit(SEP,text,3)
     if GetServerTime()>=self.FRESH_START then
-        if envelope~="LIVE2" or tonumber(epoch)~=self.FRESH_START or not body then return end
-        -- Another region or rule set (World.lua): not ours to hear. Counted for /tfl diag.
-        if world~=(self.worldCode or "?") then self.otherWorldsHeard=(self.otherWorldsHeard or 0)+1 return end
+        if envelope~="LIVE1" or tonumber(epoch)~=self.FRESH_START or not body then return end
         text=body
-    elseif envelope=="LIVE1" or envelope=="LIVE2" then return end
-    self:NoteSeen(sender)
+    elseif envelope=="LIVE1" then return end
     local fields = { strsplit(SEP, text) }
     local kind = table.remove(fields, 1)
+    -- (test build, Placed.lua) A copy of the test build ends some messages with a marked
+    -- field saying which region and rule set it is on. It is taken off before the message's
+    -- own handler sees the fields. Someone who says they are on another one is not ours to
+    -- hear: dropped and counted for /tfl diag.
+    local last = fields[#fields]
+    if type(last) == "string" and last:sub(1, 1) == "!" and self.NoteWorldTag and self:NoteWorldTag(sender, last) then
+        fields[#fields] = nil
+    end
+    if self.SenderElsewhere and self:SenderElsewhere(sender) then
+        self.otherWorldsHeard = (self.otherWorldsHeard or 0) + 1
+        return
+    end
+    if self.NoteRoad then self:NoteRoad(sender, self.lastRoad) end
+    self:NoteSeen(sender)
     -- Handlers take fields, not plumbing; the road a message came down is
     -- only of interest to the road test, which reads it here.
     local handler = handlers[kind]
@@ -1273,12 +1290,11 @@ local function Reassemble(self, sender, rest)
         -- abandoned transfer alive. A throttled map sync can exceed 120s.
         buf.lastAt = GetTime()
         if i == 1 and self.IsSyncKind then
-            local first, epoch, world, body = strsplit(SEP, part, 4)
+            local first, epoch, body = strsplit(SEP, part, 3)
             buf.kindKnown = true
             if GetServerTime() >= self.FRESH_START then
-                first = first == "LIVE2" and tonumber(epoch) == self.FRESH_START and world == (self.worldCode or "?")
-                    and body and body:match("^([^~]+)")
-            elseif first == "LIVE1" or first == "LIVE2" then first = nil end
+                first = first == "LIVE1" and tonumber(epoch) == self.FRESH_START and body and body:match("^([^~]+)")
+            elseif first == "LIVE1" then first = nil end
             if first and self:IsSyncKind(first) then buf.syncKind, buf.sender, buf.road = first, sender, self.lastRoad end
         end
         if buf.syncKind then self:SyncPacketStarted(sender, self.lastRoad, "in", buf.syncKind) end

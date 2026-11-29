@@ -1,8 +1,9 @@
--- The test build talks only to itself: the real Comm module, no game or network access.
+-- The test build on the original's network: the real Comm module, no game or network access.
 -- Run from the repository root:  node tests/lua-parser/node_modules/fengari-node-cli/src/lua-cli.js tests/test-fishing-isolation.lua
 local F = assert(loadfile("tests/fishing-sync-fixture.lua"))()
 local source = ""
-local UPSTREAM_PREFIX, UPSTREAM_CHANNEL = "FishingLog", "TheFishingLog"
+local UPSTREAM_PREFIX, UPSTREAM_CHANNEL = "FishingLog", "TFL" .. "Anglers"
+local OLD_TEST_PREFIX = "FishingLog" .. "Test" -- builds 4 to 28
 local failures = 0
 local wire, registered = {}, {}
 InCombatLockdown = function() return false end
@@ -22,21 +23,32 @@ local function test(name, fn)
     if ok then print("PASS: " .. name) else failures = failures + 1; print("FAIL: " .. name .. ": " .. tostring(err)) end
 end
 
-test("prefix and channel differ from upstream and fit the client's limits", function()
+test("prefix and channel are the original's; the probe prefix is its own", function()
     local c = Client()
-    assert(c.PREFIX ~= UPSTREAM_PREFIX and #c.PREFIX <= 16, "prefix " .. tostring(c.PREFIX))
-    assert(c.CHANNEL ~= UPSTREAM_CHANNEL and c.CHANNEL:lower() ~= UPSTREAM_CHANNEL:lower(), "channel " .. tostring(c.CHANNEL))
+    assert(c.PREFIX == UPSTREAM_PREFIX, "prefix " .. tostring(c.PREFIX))
+    assert(c.CHANNEL == UPSTREAM_CHANNEL and c.CHANNEL_BASE == UPSTREAM_CHANNEL, "channel " .. tostring(c.CHANNEL))
+    assert(c.TEST_PREFIX == OLD_TEST_PREFIX and c.TEST_PREFIX ~= c.PREFIX and #c.TEST_PREFIX <= 16)
     assert(#registered == 1 and registered[1] == c.PREFIX, "registered " .. table.concat(registered, ","))
 end)
 
-test("a message on the upstream prefix is ignored; the same message on ours is handled", function()
+test("the original's messages are handled; the old test network's are not", function()
     local c = Client()
     local heard = 0
     c.handlers.TESTPING = function() heard = heard + 1 end
-    c:Fire("CHAT_MSG_ADDON", UPSTREAM_PREFIX, "LIVE2~1~?~TESTPING~1", "WHISPER", "Peer")
-    assert(heard == 0, "handled a message from the upstream network")
-    c:Fire("CHAT_MSG_ADDON", c.PREFIX, "LIVE2~1~?~TESTPING~1", "WHISPER", "Peer")
-    assert(heard == 1, "did not handle a message on its own prefix")
+    c:Fire("CHAT_MSG_ADDON", UPSTREAM_PREFIX, "LIVE1~1~TESTPING~1", "WHISPER", "Peer")
+    assert(heard == 1, "did not handle a message from the original")
+    c:Fire("CHAT_MSG_ADDON", OLD_TEST_PREFIX, "LIVE1~1~TESTPING~1", "WHISPER", "Peer")
+    c:Fire("CHAT_MSG_ADDON", OLD_TEST_PREFIX, "LIVE2~1~?~TESTPING~1", "WHISPER", "Peer")
+    c:Fire("CHAT_MSG_ADDON", UPSTREAM_PREFIX, "LIVE2~1~?~TESTPING~1", "WHISPER", "Peer") -- builds 8 to 28's envelope
+    c:Fire("CHAT_MSG_ADDON", UPSTREAM_PREFIX, "LIVE1~2~TESTPING~1", "WHISPER", "Peer") -- another launch date
+    assert(heard == 1, "handled a message it should not have: " .. heard)
+end)
+
+test("what goes out is the original's envelope, with nothing added to an ordinary message", function()
+    local c, pump = Client()
+    c:Whisper("Peer", "TESTPING", "1")
+    for _ = 1, 5 do F.advance(1); pump() end
+    assert(#wire == 1 and wire[1].prefix == UPSTREAM_PREFIX and wire[1].msg == "LIVE1~1~TESTPING~1", wire[1] and wire[1].msg or "nothing sent")
 end)
 
 test("everything sent goes out on our prefix only", function()
@@ -102,11 +114,11 @@ test("a newer build heard from another tester is announced once; older, equal an
     assert(ok, err)
 end)
 
-test("WHO and HERE end with the build number, and a WHO or HERE without one is still handled", function()
+test("WHO and HERE are the original's, plus the tag; build, channel and refusals are read from it", function()
     local c, pump = Client()
     local meta = GetAddOnMetadata
-    GetAddOnMetadata = function(_, field) return field == "X-Build" and "12" or field == "Version" and "1.1.4" or nil end
-    local heard = {}
+    GetAddOnMetadata = function(_, field) return field == "X-Build" and "12" or field == "Version" and "1.1.6" or nil end
+    local heard, versions = {}, {}
     local ok, err = pcall(function()
         c.ADDON = "TheFishingLogTest"
         c.census = c.census or { players = {} }
@@ -117,36 +129,46 @@ test("WHO and HERE end with the build number, and a WHO or HERE without one is s
         function c:MyFaction() return "H" end
         function c:MyGuild() return "" end
         function c:CountingFloor() return "1.1.2" end
-        function c:NoteCountingFloor() end
+        function c:NoteCountingFloor(sender, version, floor) versions[#versions + 1] = sender .. " floor " .. tostring(floor) end
         function c:RankFromWire(rank) return rank end
         function c:NoteAngler() end
         function c:NoteGuild() end
+        function c:RankFor() return 1, "Novice", 100 end
+        function c:WarnIfOutdated() end
         c.ValidVersion = function(v) return type(v) == "string" and v:match("^%d+%.%d+%.%d+$") ~= nil end
         time = time or os.time
         assert(loadfile(source .. "Census.lua"))("TheFishingLogTest", c)
-        assert(c.BuildNumber() == "12")
-        -- a whispered WHO from a tester: their build is noted, and our HERE goes back with ours on the end
-        c:Fire("CHAT_MSG_ADDON", c.PREFIX, "LIVE2~1~?~WHO~1.1.4~14", "WHISPER", "Peer")
-        assert(heard[1] == "Peer=14", tostring(heard[1]))
+        assert(loadfile(source .. "Placed.lua"))("TheFishingLogTest", c)
+        c.worldCode = "1"
+        assert(c.BuildNumber() == "12" and c:WorldTag() == "!1,12,,", c:WorldTag())
+        -- a whispered WHO from a tester: their build is noted, and our HERE goes back with our tag on the end
+        c:Fire("CHAT_MSG_ADDON", c.PREFIX, "LIVE1~1~WHO~1.1.6~!1,14,,", "WHISPER", "Peer")
+        assert(heard[1] == "Peer=14" and c:HolderPlaced("Peer"), tostring(heard[1]))
         for _ = 1, 10 do F.advance(1); pump() end
         local here
         for _, m in ipairs(wire) do if m.msg:find("~HERE~", 1, true) then here = m.msg end end
-        assert(here and here:find("~1%.1%.2~12~~$"), "HERE should end with the counting floor, the build, the channel and the refusals (none here): " .. tostring(here))
-        -- the channel a peer says it is in reaches the lock code, from WHO and from HERE
+        assert(here == "LIVE1~1~HERE~1.1.6~3~1458~H~1~~0~1.1.2~!1,12,,", "HERE should be the original's fields, then the tag: " .. tostring(here))
+        -- the channel a peer says it is in, and the names that refused it, reach the lock code
         local told = {}
         function c:NotePeerChannel(sender, field) told[#told + 1] = sender .. "=" .. tostring(field) end
         function c:NotePeerRefusals(sender, field, theirs) told[#told + 1] = sender .. " refused by " .. tostring(field) .. " now in " .. tostring(theirs) end
-        c:Fire("CHAT_MSG_ADDON", c.PREFIX, "LIVE2~1~?~WHO~1.1.4~24~3~3", "WHISPER", "Asker")
-        c:Fire("CHAT_MSG_ADDON", c.PREFIX, "LIVE2~1~?~HERE~1.1.4~3~1458~H~100~~50~1.1.2~24~xkqzpab~mh33", "WHISPER", "Teller")
-        c:Fire("CHAT_MSG_ADDON", c.PREFIX, "LIVE2~1~?~WHO~1.1.4~24~1", "WHISPER", "Build24") -- a build that sends no refusals
-        assert(told[1] == "Asker refused by 3 now in 3" and told[2] == "Asker=3" and told[3] == "Teller refused by mh33 now in xkqzpab"
-            and told[4] == "Teller=xkqzpab" and told[5] == "Build24 refused by nil now in 1" and told[6] == "Build24=1", table.concat(told, " | "))
+        c:Fire("CHAT_MSG_ADDON", c.PREFIX, "LIVE1~1~WHO~1.1.6~!1,24,3,3", "WHISPER", "Asker")
+        c:Fire("CHAT_MSG_ADDON", c.PREFIX, "LIVE1~1~HERE~1.1.6~3~1458~H~100~~50~1.1.2~!1,24,xkqzpab,mh33.xkqzpab", "WHISPER", "Teller")
+        assert(told[1] == "Asker refused by 3 now in 3" and told[2] == "Asker=3" and told[3] == "Teller refused by mh33.xkqzpab now in xkqzpab"
+            and told[4] == "Teller=xkqzpab", table.concat(told, " | "))
+        -- someone on another region or rule set: their channel is nothing to us
+        c:Fire("CHAT_MSG_ADDON", c.PREFIX, "LIVE1~1~WHO~1.1.6~!0,24,5,1", "WHISPER", "Elsewhere")
+        assert(#told == 4 and not c:HolderPlaced("Elsewhere"), table.concat(told, " | "))
         c.NotePeerChannel, c.NotePeerRefusals = nil, nil
-        -- from a build that doesn't send one (10 to 15)
-        c:Fire("CHAT_MSG_ADDON", c.PREFIX, "LIVE2~1~?~WHO~1.1.4", "WHISPER", "Older")
-        c:Fire("CHAT_MSG_ADDON", c.PREFIX, "LIVE2~1~?~HERE~1.1.4~3~1458~H~100~~50~1.1.2", "WHISPER", "Older")
-        c:Fire("CHAT_MSG_ADDON", c.PREFIX, "LIVE2~1~?~HERE~1.1.4~3~1458~H~100~~50~1.1.2~15", "WHISPER", "Newer")
-        assert(heard[5] == "Older=nil" and heard[6] == "Older=nil" and heard[7] == "Newer=15", table.concat(heard, " "))
+        -- the original: no tag, handled as ever, the floor read from where it always was
+        versions = {}
+        c:Fire("CHAT_MSG_ADDON", c.PREFIX, "LIVE1~1~WHO~1.1.6", "WHISPER", "Original")
+        c:Fire("CHAT_MSG_ADDON", c.PREFIX, "LIVE1~1~HERE~1.1.6~3~1458~H~100~~50~1.1.2", "WHISPER", "Original")
+        -- a later release of the original that adds a field of its own before our tag
+        c:Fire("CHAT_MSG_ADDON", c.PREFIX, "LIVE1~1~HERE~1.1.9~3~1458~H~100~~50~1.1.2~something new~!1,31,,", "WHISPER", "Later")
+        assert(versions[1] == "Original floor 1.1.2" and versions[2] == "Later floor 1.1.2", table.concat(versions, " | "))
+        assert(heard[#heard] == "Later=31" and not c:HolderPlaced("Original") and c:HolderPlaced("Later"), table.concat(heard, " "))
+        assert((c.handlerErrors or 0) == 0, tostring(c.lastHandlerError))
     end)
     GetAddOnMetadata = meta
     assert(ok, err)
@@ -177,7 +199,7 @@ test("/tfl channeltest sends exactly one message and reports refused, came back,
             if echo then deliver(prefix, msg, "CHANNEL", "Me") end
             return answer
         end }
-        local c, said, commands = { listeners = {}, ADDON = "TheFishingLogTest", PREFIX = "FishingLogTest", CHANNEL = "TheFishingLogTest" }, {}, {}
+        local c, said, commands = { listeners = {}, ADDON = "TheFishingLogTest", PREFIX = "FishingLog", TEST_PREFIX = "FishingLogTest", CHANNEL = "TFLAnglers" }, {}, {}
         function c:On() end
         function c:Print(msg) said[#said + 1] = msg end
         function c:IsMe(name) return name == "Me" end
@@ -187,11 +209,11 @@ test("/tfl channeltest sends exactly one message and reports refused, came back,
         local function try() said = {}; clock = clock + 60; commands.channeltest(c); finish(); return table.concat(said, " | ") end
 
         local text = try()
-        assert(#sent == 0 and text:find("not in the TheFishingLogTest channel", 1, true), text)
+        assert(#sent == 0 and text:find("not in the TFLAnglers channel", 1, true), text)
         joined = 6
         answer = 4
         text = try()
-        assert(#sent == 1 and sent[1].dist == "CHANNEL" and sent[1].target == 6 and sent[1].prefix == "FishingLogTest", "one send to our channel")
+        assert(#sent == 1 and sent[1].dist == "CHANNEL" and sent[1].target == 6 and sent[1].prefix == "FishingLogTest", "one send to our channel, on the probe prefix: " .. tostring(sent[1] and sent[1].prefix))
         assert(sent[1].msg:find("^CHTEST~%d+$") and text:find("answered: 4 (InvalidChannel)", 1, true) and text:find("refused it", 1, true), text)
         answer, echo = 0, true
         text = try()
@@ -206,7 +228,7 @@ test("/tfl channeltest sends exactly one message and reports refused, came back,
         deliver("FishingLogTest", "CHTEST~123456", "CHANNEL", "Peer")
         deliver("FishingLogTest", "CHTEST~123456", "CHANNEL", "Me")
         deliver("FishingLogTest", "CHTEST~123456", "WHISPER", "Peer")
-        deliver("FishingLog", "CHTEST~123456", "CHANNEL", "Peer")
+        deliver("FishingLog", "CHTEST~123456", "CHANNEL", "Another") -- the same text on the original's prefix is not a probe
         assert(c.channelTestsHeard == 1, tostring(c.channelTestsHeard))
     end)
     CreateFrame, C_ChatInfo, GetChannelName, C_Timer, Enum, GetTime = saved[1], saved[2], saved[3], saved[4], saved[5], saved[6]
@@ -226,13 +248,13 @@ test("/tfl channeltest slots counts how many channels fit and leaves every test 
         CreateFrame = function() return { RegisterEvent = function() end, SetScript = function() end } end
         ChatFrame_AddMessageEventFilter = function(event, fn) filters[event] = fn end
         MAX_WOW_CHAT_CHANNELS = 10
-        local slots = { [1] = "General", [2] = "Trade", [6] = "TheFishingLogTest" } -- number -> name
+        local slots = { [1] = "General", [2] = "Trade", [6] = "TFLAnglers" } -- number -> name
         local function count() local n = 0 for _ in pairs(slots) do n = n + 1 end return n end
         GetChannelName = function(name) for id, n in pairs(slots) do if n == name then return id end end return 0 end
         GetChannelList = function() local out = {} for id, n in pairs(slots) do out[#out + 1] = id; out[#out + 1] = n; out[#out + 1] = false end return table.unpack(out) end
         JoinTemporaryChannel = function(name) if count() >= 10 then return end for id = 1, 10 do if not slots[id] then slots[id] = name return end end end
         LeaveChannelByName = function(name) for id, n in pairs(slots) do if n == name then slots[id] = nil end end end
-        local c, said, commands = { listeners = {}, ADDON = "TheFishingLogTest", PREFIX = "FishingLogTest", CHANNEL = "TheFishingLogTest" }, {}, {}
+        local c, said, commands = { listeners = {}, ADDON = "TheFishingLogTest", PREFIX = "FishingLog", TEST_PREFIX = "FishingLogTest", CHANNEL = "TFLAnglers" }, {}, {}
         function c:On() end
         function c:Print(msg) said[#said + 1] = msg end
         function c:Command(name, _, _, fn) commands[name] = fn end
@@ -280,7 +302,7 @@ test("/tfl channeltest rate sends 45 messages, counts accepted, throttled and re
             deliver(msg, "Somebody Else") -- our own echo, with a sender name the addon wouldn't recognise as us
             return 0
         end }
-        local c, said, commands = { listeners = {}, ADDON = "TheFishingLogTest", PREFIX = "FishingLogTest", CHANNEL = "TheFishingLogTest" }, {}, {}
+        local c, said, commands = { listeners = {}, ADDON = "TheFishingLogTest", PREFIX = "FishingLog", TEST_PREFIX = "FishingLogTest", CHANNEL = "TFLAnglers" }, {}, {}
         function c:On() end
         function c:Print(msg) said[#said + 1] = msg end
         function c:IsMe() return false end
@@ -333,7 +355,7 @@ test("/tfl channeltest join asks for one of our channels and records how the cli
             else inside[name] = 7; fire("CHAT_MSG_CHANNEL_NOTICE", "YOU_JOINED", "", "", "7. " .. name, "", "", 0, 7, name) end
         end
         LeaveChannelByName = function(name) left[#left + 1] = name; inside[name] = nil end
-        local c, said, commands = { listeners = {}, ADDON = "TheFishingLogTest", PREFIX = "FishingLogTest", CHANNEL = "TheFishingLogTest" }, {}, {}
+        local c, said, commands = { listeners = {}, ADDON = "TheFishingLogTest", PREFIX = "FishingLog", TEST_PREFIX = "FishingLogTest", CHANNEL = "TFLAnglers" }, {}, {}
         function c:On() end
         function c:Print(msg) said[#said + 1] = msg end
         function c:IsSecret() return false end
@@ -353,10 +375,10 @@ test("/tfl channeltest join asks for one of our channels and records how the cli
         assert(left[1] == "TFLOpenTest", "should leave a channel it got into")
         -- someone else's channel being locked is none of our business
         fire("CHANNEL_PASSWORD_REQUEST", "SomeGuildChannel")
-        fire("CHAT_MSG_CHANNEL_NOTICE", "BANNED", "", "", "4. TheFishingLogTest", "", "", 0, 4, "TheFishingLogTest")
+        fire("CHAT_MSG_CHANNEL_NOTICE", "BANNED", "", "", "4. TFLAnglers", "", "", 0, 4, "TFLAnglers")
         local line
         for _, l in ipairs(c:WorldProbeLines()) do if l:find("lock signals", 1, true) then line = l end end
-        assert(line == "World lock signals: password-request event exists | seen: PASSWORD_REQUEST event TFLLockTest; WRONG_PASSWORD notice TFLLockTest; BANNED notice TheFishingLogTest", tostring(line))
+        assert(line == "World lock signals: password-request event exists | seen: PASSWORD_REQUEST event TFLLockTest; WRONG_PASSWORD notice TFLLockTest; BANNED notice TFLAnglers", tostring(line))
     end)
     for _, n in ipairs(names) do _G[n] = saved[n] end
     assert(ok, err)
@@ -371,7 +393,7 @@ test("a locked channel: the password box is closed, the next name is used, and i
         c.db.settings.channel = true
         local said = {}
         function c:Print(msg) said[#said + 1] = msg end
-        local lockedNames, inside, asked, left, nextID = { TheFishingLogTest = true, TheFishingLogTest2 = true }, {}, {}, {}, 5
+        local lockedNames, inside, asked, left, nextID = { TFLAnglers = true, TFLAnglers2 = true }, {}, {}, {}, 5
         -- the game's password box, as the numbered popup frame older clients use
         local dialog = { which = "CHAT_CHANNEL_PASSWORD", shown = false }
         function dialog:IsShown() return self.shown end
@@ -395,27 +417,27 @@ test("a locked channel: the password box is closed, the next name is used, and i
         local function settle(seconds)
             for _ = 1, seconds do F.advance(1); F.flush(); for _, fn in ipairs(c.ticks) do fn(c) end end
         end
-        assert(c:IsOurChannelName("TheFishingLogTest") and c:IsOurChannelName("6. TheFishingLogTest2") and c:IsOurChannelName("thefishinglogtest20"))
-        for _, other in ipairs({ "TheFishingLog", "TheFishingLogTest1", "TheFishingLogTest21", "TheFishingLogTestX", "Trade", "TheFishingLogTest2b" }) do
+        assert(c:IsOurChannelName("TFLAnglers") and c:IsOurChannelName("6. TFLAnglers2") and c:IsOurChannelName("tflanglers20"))
+        for _, other in ipairs({ "TheFishingLog", "TFLAnglers1", "TFLAnglers21", "TFLAnglersX", "Trade", "TFLAnglers2b" }) do
             assert(not c:IsOurChannelName(other), other .. " is not one of ours")
         end
 
         c.discoveryJoin = { attempts = 0, last = -math.huge, nextAt = 0, readyAt = 0 }
         c:JoinChannel(true)
         settle(10)
-        assert(table.concat(asked, ",") == "TheFishingLogTest,TheFishingLogTest2,TheFishingLogTest3", table.concat(asked, ","))
-        assert(c.CHANNEL == "TheFishingLogTest3" and inside.TheFishingLogTest3, "should have settled in the first open name")
-        assert(c.db.finderChannel == "TheFishingLogTest3" and c:FinderChannelForWire() == "3", "remembered, and told to others as 3")
+        assert(table.concat(asked, ",") == "TFLAnglers,TFLAnglers2,TFLAnglers3", table.concat(asked, ","))
+        assert(c.CHANNEL == "TFLAnglers3" and inside.TFLAnglers3, "should have settled in the first open name")
+        assert(c.db.finderChannel == "TFLAnglers3" and c:FinderChannelForWire() == "3", "remembered, and told to others as 3")
         assert(not dialog.shown and c.passwordBoxesClosed == 2 and c.passwordBoxClosedBy == "numbered frame", "a password box was left on screen")
         assert(c.channelLocks == 2 and #said == 1 and said[1]:find("locked the channel", 1, true), "told once: " .. #said)
-        assert(c:DiscoveryJoinStatus():find("TheFishingLogTest3", 1, true), c:DiscoveryJoinStatus())
+        assert(c:DiscoveryJoinStatus():find("TFLAnglers3", 1, true), c:DiscoveryJoinStatus())
         -- the chat lines about our other names stay hidden, and so does nothing else
-        assert(c:IsDiscoveryChannelNotice("WRONG_PASSWORD", "TheFishingLogTest", "TheFishingLogTest") == true)
+        assert(c:IsDiscoveryChannelNotice("WRONG_PASSWORD", "TFLAnglers", "TFLAnglers") == true)
         assert(c:IsDiscoveryChannelNotice("WRONG_PASSWORD", "Trade", "Trade") == false)
 
         -- a password box for a channel of the player's own is left alone
         show("MyGuildChannel")
-        c:ChannelLocked("TheFishingLogTest", "WRONG_PASSWORD"); F.flush()
+        c:ChannelLocked("TFLAnglers", "WRONG_PASSWORD"); F.flush()
         assert(dialog.shown, "closed a password box that was not ours")
         dialog.shown = false
 
@@ -429,29 +451,29 @@ test("a locked channel: the password box is closed, the next name is used, and i
         c:ChannelBaseTest("TFLLockTest")
         settle(15)
         assert(table.concat(asked, ",") == "TFLLockTest,TFLLockTest2" and c.CHANNEL == "TFLLockTest2" and not dialog.shown, table.concat(asked, ",") .. " / " .. c.CHANNEL)
-        assert(left[1] == "TheFishingLogTest3", "leaves the real channel it was in")
+        assert(left[1] == "TFLAnglers3", "leaves the real channel it was in")
         -- (the fixture runs every timer on the next tick, so the 12-second report comes early here; only its shape is checked)
         local report = table.concat(said, " | ")
         assert(report:find("for this session the finder channel is TFLLockTest", 1, true) and report:find("Channel fallback: ended up in TFLLockTest", 1, true)
             and report:find("Box on screen now: no", 1, true), report)
         -- back to the real names for the rest of this test
         LeaveChannelByName("TFLLockTest2"); left = {}
-        assert(c.db.finderChannel == "TheFishingLogTest3", "a stand-in name must not be remembered as the real channel: " .. tostring(c.db.finderChannel))
-        c.CHANNEL_BASE, c.CHANNEL, c.channelBaseOverridden = "TheFishingLogTest", "TheFishingLogTest3", nil
-        inside.TheFishingLogTest3 = 9
+        assert(c.db.finderChannel == "TFLAnglers3", "a stand-in name must not be remembered as the real channel: " .. tostring(c.db.finderChannel))
+        c.CHANNEL_BASE, c.CHANNEL, c.channelBaseOverridden = "TFLAnglers", "TFLAnglers3", nil
+        inside.TFLAnglers3 = 9
         said = { "told once" }
 
         -- half an hour on, the first name opens again: ask, get in, leave the later one
-        lockedNames.TheFishingLogTest = nil
+        lockedNames.TFLAnglers = nil
         asked = {}
         settle(1900)
         assert(#asked == 1, "one earlier name per half hour, asked: " .. table.concat(asked, ","))
         settle(1900)
-        assert(c.CHANNEL == "TheFishingLogTest" and inside.TheFishingLogTest, "should have moved back, is in " .. c.CHANNEL)
+        assert(c.CHANNEL == "TFLAnglers" and inside.TFLAnglers, "should have moved back, is in " .. c.CHANNEL)
         settle(6)
         assert(c.db.finderChannel == nil, "back in the usual channel: nothing to remember")
-        assert(left[1] == "TheFishingLogTest3" and not inside.TheFishingLogTest3, "should leave the name it no longer needs")
-        assert(table.concat(asked, ",") == "TheFishingLogTest2,TheFishingLogTest", "the one not asked for longest goes first: " .. table.concat(asked, ","))
+        assert(left[1] == "TFLAnglers3" and not inside.TFLAnglers3, "should leave the name it no longer needs")
+        assert(table.concat(asked, ",") == "TFLAnglers2,TFLAnglers", "the one not asked for longest goes first: " .. table.concat(asked, ","))
         assert(#said == 1, "moving back is not announced")
         assert(not dialog.shown)
     end)
@@ -481,7 +503,7 @@ test("when the whole list is locked it makes a spare; if even spares are refused
         c:JoinChannel(true)
         for _ = 1, 120 do F.advance(1); F.flush(); for _, fn in ipairs(c.ticks) do fn(c) end end
         assert(asked == 22, "asked " .. asked .. " times in two minutes; expected the 20 names once each, then two spares")
-        assert(c.CHANNEL:find("^TheFishingLogTestx[0-9a-z]+%l%l$") and c:IsOurChannelName(c.CHANNEL) and box == nil, c.CHANNEL)
+        assert(c.CHANNEL:find("^TFLAnglersx[0-9a-z]+%l%l$") and c:IsOurChannelName(c.CHANNEL) and box == nil, c.CHANNEL)
         assert(c.discoveryJoin.error == "every channel name is locked", tostring(c.discoveryJoin.error))
     end)
     for _, n in ipairs(names) do _G[n] = saved[n] end
@@ -511,13 +533,13 @@ test("the password box is closed as it opens, on a client that only has the dial
         function c:Print() end
         assert(c.passwordBoxHook == true, "the show hook was not installed")
         -- the game opens the box for one of our names: gone before the call returns
-        local d = StaticPopup_Show("CHAT_CHANNEL_PASSWORD", "TheFishingLogTest2")
+        local d = StaticPopup_Show("CHAT_CHANNEL_PASSWORD", "TFLAnglers2")
         assert(not d.shown and c.passwordBoxClosedBy == "dialog walker", "our box survived the hook")
         -- for a channel of the player's own, and for any other popup: untouched
         local mine = StaticPopup_Show("CHAT_CHANNEL_PASSWORD", "MyGuildChannel"); mine.data = "MyGuildChannel"
-        local other = StaticPopup_Show("CONFIRM_SOMETHING", "TheFishingLogTest")
+        local other = StaticPopup_Show("CONFIRM_SOMETHING", "TFLAnglers")
         assert(mine.shown and other.shown, "closed a box that was not ours")
-        c:ChannelLocked("TheFishingLogTest", "PASSWORD_REQUEST")
+        c:ChannelLocked("TFLAnglers", "PASSWORD_REQUEST")
         assert(mine.shown and other.shown and c.passwordBoxesClosed == 1)
     end)
     for _, n in ipairs(names) do _G[n] = saved[n] end
@@ -532,8 +554,8 @@ local function b36(n)
     return out
 end
 local function SpareMade(secondsAgo, tail) return "x" .. b36(GetServerTime() - 1 - secondsAgo) .. (tail or "aa") end
-local SPARE = "^TheFishingLogTestx[0-9a-z]+%l%l$"
-local function Wire(name) return name:sub(#"TheFishingLogTest" + 1) end
+local SPARE = "^TFLAnglersx[0-9a-z]+%l%l$"
+local function Wire(name) return name:sub(#"TFLAnglers" + 1) end
 
 -- A client for the channel tests: some names locked, joins answered a moment later as in the game.
 local function ChannelWorld(c, locked)
@@ -566,9 +588,9 @@ end
 test("a peer's channel: a better one is joined and moved to, a worse or refused one is not", function()
     WithChannelGlobals(function()
         local c = Client()
-        local w = ChannelWorld(c, { TheFishingLogTest = true, TheFishingLogTest2 = true })
+        local w = ChannelWorld(c, { TFLAnglers = true, TFLAnglers2 = true })
         w.start(); w.settle(6)
-        assert(c.CHANNEL == "TheFishingLogTest3" and c:FinderChannelForWire() == "3")
+        assert(c.CHANNEL == "TFLAnglers3" and c:FinderChannelForWire() == "3")
         w.asked = {}
         -- junk, our own channel, a later list name and a spare are all no reason to move
         -- (a spare from the future is not believed: stamps are checked against the server's clock)
@@ -583,39 +605,39 @@ test("a peer's channel: a better one is joined and moved to, a worse or refused 
         -- from a spare, with the list locked: a peer in a list name that has opened is worth joining
         local d = Client()
         local locked = {}
-        for i = 1, 20 do locked[i == 1 and "TheFishingLogTest" or ("TheFishingLogTest" .. i)] = true end
+        for i = 1, 20 do locked[i == 1 and "TFLAnglers" or ("TFLAnglers" .. i)] = true end
         local w2 = ChannelWorld(d, locked)
         w2.start(); w2.settle(60)
         local spare = d.CHANNEL
         assert(spare:find(SPARE) and w2.inside[spare], spare)
-        locked.TheFishingLogTest5 = nil
+        locked.TFLAnglers5 = nil
         w2.settle(1800) -- past the half hour in which a refused name is left alone
         assert(d.CHANNEL == spare, "the addon's own half-hourly look starts at the top of the list and has not reached 5")
         w2.asked = {}
         d:NotePeerChannel("Peer", "5")
-        assert(w2.asked[1] == "TheFishingLogTest5" and d.CHANNEL == spare, "asks without giving up the channel it has")
+        assert(w2.asked[1] == "TFLAnglers5" and d.CHANNEL == spare, "asks without giving up the channel it has")
         w2.settle(4)
-        assert(d.CHANNEL == "TheFishingLogTest5" and w2.left[#w2.left] == spare and not w2.inside[spare], "should have moved, is in " .. d.CHANNEL)
+        assert(d.CHANNEL == "TFLAnglers5" and w2.left[#w2.left] == spare and not w2.inside[spare], "should have moved, is in " .. d.CHANNEL)
         w2.settle(6)
-        assert(d:FinderChannelForWire() == "5" and d.db.finderChannel == "TheFishingLogTest5")
+        assert(d:FinderChannelForWire() == "5" and d.db.finderChannel == "TFLAnglers5")
     end)
 end)
 
 test("suggestions that turn out locked are tried at most three times a session, 30 seconds apart", function()
     WithChannelGlobals(function()
         local c = Client()
-        local w = ChannelWorld(c, { TheFishingLogTest = true, TheFishingLogTest2 = true, TheFishingLogTest3 = true, TheFishingLogTest4 = true, TheFishingLogTest5 = true })
+        local w = ChannelWorld(c, { TFLAnglers = true, TFLAnglers2 = true, TFLAnglers3 = true, TFLAnglers4 = true, TFLAnglers5 = true })
         w.start(); w.settle(12)
-        assert(c.CHANNEL == "TheFishingLogTest6", c.CHANNEL)
+        assert(c.CHANNEL == "TFLAnglers6", c.CHANNEL)
         -- a liar names channels on the list... (all refused moments ago: never asked)
         w.asked = {}
         for n = 1, 5 do c:NotePeerChannel("Liar", tostring(n)); w.settle(31) end
         assert(#w.asked == 0, table.concat(w.asked, ","))
         -- ...we move to a spare, and the liar names locked spares older than ours
-        w.locked.TheFishingLogTest6 = true
-        for i = 7, 20 do w.locked["TheFishingLogTest" .. i] = true end
-        w.inside.TheFishingLogTest6 = nil -- a ban puts you out
-        c:ChannelLocked("TheFishingLogTest6", "BANNED"); w.settle(60)
+        w.locked.TFLAnglers6 = true
+        for i = 7, 20 do w.locked["TFLAnglers" .. i] = true end
+        w.inside.TFLAnglers6 = nil -- a ban puts you out
+        c:ChannelLocked("TFLAnglers6", "BANNED"); w.settle(60)
         assert(c.CHANNEL:find(SPARE) and w.inside[c.CHANNEL], "should be in a spare of its own: " .. c.CHANNEL)
         w.locked.all = true
         w.asked = {}
@@ -631,7 +653,7 @@ test("the whole list locked: a spare is made, remembered for next login, and ang
     WithChannelGlobals(function()
         local c = Client()
         local locked = {}
-        for i = 1, 20 do locked[i == 1 and "TheFishingLogTest" or ("TheFishingLogTest" .. i)] = true end
+        for i = 1, 20 do locked[i == 1 and "TFLAnglers" or ("TFLAnglers" .. i)] = true end
         local w = ChannelWorld(c, locked)
         c.db.anglersSeen = { a = { name = "Old Friend", at = 10 }, b = { name = "New Friend", at = 30 }, c = { name = "Mid Friend", at = 20 }, d = { name = "Ancient", at = 1 } }
         c:Fire("TFL_LOGIN")
@@ -647,7 +669,7 @@ test("the whole list locked: a spare is made, remembered for next login, and ang
         -- on a spare of its own making it asks the anglers it meets, once each, not faster than one in 10 seconds
         w.whispers = {}
         c:MetPeer("Stranger"); c:MetPeer("Stranger"); c:MetPeer("Second")
-        assert(#w.whispers == 1 and w.whispers[1]:find("^Stranger:WHO~1%.1%.4~") and w.whispers[1]:find("~" .. Wire(spare) .. "~mh33$"), table.concat(w.whispers, " | "))
+        assert(#w.whispers == 1 and w.whispers[1] == "Stranger:WHO~1.1.4", table.concat(w.whispers, " | ")) -- (the tag, added as it is sent, says where we are)
         -- two minutes in, the three anglers heard from most recently are asked too
         w.settle(60)
         local who = table.concat(w.whispers, " | ")
@@ -660,7 +682,7 @@ test("the whole list locked: a spare is made, remembered for next login, and ang
         local asks = #w.asked
         c:NotePeerChannel("Newer", SpareMade(0, "zz")); w.settle(31)
         assert(#w.asked == asks and c.CHANNEL == spare, "moved to a newer spare")
-        local older = "TheFishingLogTest" .. SpareMade(50000)
+        local older = "TFLAnglers" .. SpareMade(50000)
         c:NotePeerChannel("City Angler", Wire(older))
         w.settle(4)
         assert(c.CHANNEL == older and w.left[#w.left] == spare, c.CHANNEL)
@@ -675,11 +697,11 @@ test("the whole list locked: a spare is made, remembered for next login, and ang
         w2.start()
         assert(w2.asked[1] == older and d.CHANNEL == w2.asked[1] and w2.inside[d.CHANNEL], table.concat(w2.asked, ","))
         w2.settle(120)
-        assert(table.concat(w2.asked, ",") == older .. ",TheFishingLogTest", "then one look at the top of the list, not a walk: " .. table.concat(w2.asked, ","))
+        assert(table.concat(w2.asked, ",") == older .. ",TFLAnglers", "then one look at the top of the list, not a walk: " .. table.concat(w2.asked, ","))
         -- and a remembered name that is somebody else's, or junk, is ignored
-        for _, bad in ipairs({ "Trade", "TheFishingLogTest21", "TheFishingLogTestx1", "TheFishingLogTestx-1aa", 7 }) do
+        for _, bad in ipairs({ "Trade", "TFLAnglers21", "TFLAnglersx1", "TFLAnglersx-1aa", 7 }) do
             local e = Client(); e.db.finderChannel = bad; e:Fire("TFL_LOGIN")
-            assert(e.CHANNEL == "TheFishingLogTest", tostring(bad) .. " -> " .. e.CHANNEL)
+            assert(e.CHANNEL == "TFLAnglers", tostring(bad) .. " -> " .. e.CHANNEL)
         end
     end)
 end)
@@ -689,10 +711,10 @@ test("locked behind us: a newcomer says our channel refused them; we go where th
         local function moves() local out = {} for _, m in ipairs(wire) do if m.msg:find("~MOVE~", 1, true) then out[#out + 1] = m end end return out end
         -- what a newcomer sends: the list names that refused it, as one number
         local n = Client()
-        local wn = ChannelWorld(n, { TheFishingLogTest = true, TheFishingLogTest2 = true })
+        local wn = ChannelWorld(n, { TFLAnglers = true, TFLAnglers2 = true })
         assert(n:RefusedChannelsForWire() == "")
         wn.start(); wn.settle(6)
-        assert(n.CHANNEL == "TheFishingLogTest3" and n:RefusedChannelsForWire() == "3", n:RefusedChannelsForWire())
+        assert(n.CHANNEL == "TFLAnglers3" and n:RefusedChannelsForWire() == "3", n:RefusedChannelsForWire())
         -- half an hour on: the second name's refusal has lapsed; the first was looked at again and still refuses
         wn.settle(1800); assert(n:RefusedChannelsForWire() == "1", "only refusals from the last half hour are passed on: " .. n:RefusedChannelsForWire())
 
@@ -700,67 +722,67 @@ test("locked behind us: a newcomer says our channel refused them; we go where th
         local c = Client()
         local w = ChannelWorld(c, {})
         w.start(); w.settle(6)
-        assert(c.CHANNEL == "TheFishingLogTest" and w.inside.TheFishingLogTest)
-        local oldID = w.inside.TheFishingLogTest
-        w.locked.TheFishingLogTest = true
+        assert(c.CHANNEL == "TFLAnglers" and w.inside.TFLAnglers)
+        local oldID = w.inside.TFLAnglers
+        w.locked.TFLAnglers = true
         w.asked = {}
         -- claims about other names, and junk, are nothing to act on
         for _, field in ipairs({ "", "2", "a", "mh34x", "ZZ", "3.xabc!", ".", "zzzzz" }) do c:NotePeerRefusals("Stranger", field, "3") end
         c:NotePeerRefusals("Local", "1", "2") -- our own words
-        assert(#w.asked == 0 and c.CHANNEL == "TheFishingLogTest", "moved on a claim that does not name our channel: " .. table.concat(w.asked, ","))
+        assert(#w.asked == 0 and c.CHANNEL == "TFLAnglers", "moved on a claim that does not name our channel: " .. table.concat(w.asked, ","))
         -- one player's word is enough: join where they are, say so in the old channel, then leave it
         c:NotePeerRefusals("Stranger", "1", "2")
-        assert(w.asked[1] == "TheFishingLogTest2" and c.CHANNEL == "TheFishingLogTest" and #moves() == 0, "joins before leaving or announcing")
+        assert(w.asked[1] == "TFLAnglers2" and c.CHANNEL == "TFLAnglers" and #moves() == 0, "joins before leaving or announcing")
         w.settle(4)
-        assert(c.CHANNEL == "TheFishingLogTest2" and w.left[1] == "TheFishingLogTest" and c.movedOnOthersWord == 1, c.CHANNEL)
+        assert(c.CHANNEL == "TFLAnglers2" and w.left[1] == "TFLAnglers" and c.movedOnOthersWord == 1, c.CHANNEL)
         local said = moves()
-        assert(#said == 1 and said[1].road == "CHANNEL" and said[1].to == oldID and said[1].msg == "LIVE2~1~?~MOVE~1~2" and said[1].prefix == c.PREFIX,
+        assert(#said == 1 and said[1].road == "CHANNEL" and said[1].to == oldID and said[1].msg == "LIVE1~1~MOVE~1~2" and said[1].prefix == c.PREFIX,
             "one MOVE, in the channel being left: " .. (said[1] and (said[1].msg .. " on " .. tostring(said[1].road) .. " " .. tostring(said[1].to)) or "none"))
         assert(c:RefusedChannelsForWire() == "", "it was told, not refused: it passes no refusal on")
         -- the people still inside the old one advertise it, and it is the older name: not for half an hour
         w.asked = {}
         c:NotePeerChannel("Insider", "1"); w.settle(60)
-        assert(#w.asked == 0 and c.CHANNEL == "TheFishingLogTest2", "went straight back: " .. table.concat(w.asked, ","))
+        assert(#w.asked == 0 and c.CHANNEL == "TFLAnglers2", "went straight back: " .. table.concat(w.asked, ","))
         -- and nobody can chase it onwards inside that half hour either
-        c:NotePeerRefusals("Stranger", "2", "5"); c:Fire("CHAT_MSG_ADDON", c.PREFIX, "LIVE2~1~?~MOVE~2~5", "CHANNEL", "Chaser"); w.settle(4)
-        assert(#w.asked == 0 and c.CHANNEL == "TheFishingLogTest2", "moved twice in half an hour")
+        c:NotePeerRefusals("Stranger", "2", "5"); c:Fire("CHAT_MSG_ADDON", c.PREFIX, "LIVE1~1~MOVE~2~5", "CHANNEL", "Chaser"); w.settle(4)
+        assert(#w.asked == 0 and c.CHANNEL == "TFLAnglers2", "moved twice in half an hour")
         -- half an hour on it looks at the old one itself, is refused, and from then on says so
         w.settle(1800)
-        assert(w.asked[1] == "TheFishingLogTest" and c.CHANNEL == "TheFishingLogTest2" and c:RefusedChannelsForWire() == "1", table.concat(w.asked, ",") .. " / " .. c:RefusedChannelsForWire())
+        assert(w.asked[1] == "TFLAnglers" and c.CHANNEL == "TFLAnglers2" and c:RefusedChannelsForWire() == "1", table.concat(w.asked, ",") .. " / " .. c:RefusedChannelsForWire())
 
         -- someone still inside hears the MOVE on the channel: follows, and does not repeat it
         local e = Client()
         local we = ChannelWorld(e, {})
         we.start(); we.settle(6)
-        e:Fire("CHAT_MSG_ADDON", e.PREFIX, "LIVE2~1~?~MOVE~5~6", "CHANNEL", "Mover") -- about a channel we are not in
+        e:Fire("CHAT_MSG_ADDON", e.PREFIX, "LIVE1~1~MOVE~5~6", "CHANNEL", "Mover") -- about a channel we are not in
         e:Fire("CHAT_MSG_ADDON", e.PREFIX, "LIVE2~1~EU~MOVE~1~2", "CHANNEL", "Mover") -- another world's
-        e:Fire("CHAT_MSG_ADDON", e.PREFIX, "LIVE2~1~?~MOVE~1~junk", "CHANNEL", "Mover")
+        e:Fire("CHAT_MSG_ADDON", e.PREFIX, "LIVE1~1~MOVE~1~junk", "CHANNEL", "Mover")
         we.settle(4)
-        assert(e.CHANNEL == "TheFishingLogTest" and #we.asked == 1, "moved on a MOVE that is not ours to act on")
-        e:Fire("CHAT_MSG_ADDON", e.PREFIX, "LIVE2~1~?~MOVE~1~2", "CHANNEL", "Mover")
+        assert(e.CHANNEL == "TFLAnglers" and #we.asked == 1, "moved on a MOVE that is not ours to act on")
+        e:Fire("CHAT_MSG_ADDON", e.PREFIX, "LIVE1~1~MOVE~1~2", "CHANNEL", "Mover")
         we.settle(4)
-        assert(e.CHANNEL == "TheFishingLogTest2" and e.movesHeard == 1 and #moves() == 0, "should follow quietly: in " .. e.CHANNEL .. ", announced " .. #moves())
+        assert(e.CHANNEL == "TFLAnglers2" and e.movesHeard == 1 and #moves() == 0, "should follow quietly: in " .. e.CHANNEL .. ", announced " .. #moves())
 
         -- told by whisper instead: it is the one who tells the channel
         local g = Client()
         local wg = ChannelWorld(g, {})
         wg.start(); wg.settle(6)
-        g:Fire("CHAT_MSG_ADDON", g.PREFIX, "LIVE2~1~?~MOVE~1~4", "WHISPER", "Friend"); wg.settle(4)
-        assert(g.CHANNEL == "TheFishingLogTest4" and #moves() == 1 and moves()[1].msg == "LIVE2~1~?~MOVE~1~4", g.CHANNEL)
+        g:Fire("CHAT_MSG_ADDON", g.PREFIX, "LIVE1~1~MOVE~1~4", "WHISPER", "Friend"); wg.settle(4)
+        assert(g.CHANNEL == "TFLAnglers4" and #moves() == 1 and moves()[1].msg == "LIVE1~1~MOVE~1~4", g.CHANNEL)
         -- if they say where they were refused but not where they are, the next list name is used
         local p = Client()
         local wp = ChannelWorld(p, {})
         wp.start(); wp.settle(6)
         p:NotePeerRefusals("Friend", "1", ""); wp.settle(4)
-        assert(p.CHANNEL == "TheFishingLogTest2", p.CHANNEL)
+        assert(p.CHANNEL == "TFLAnglers2", p.CHANNEL)
         -- a lie costs half an hour: the old channel is open, so the next look moves it back
         wp.settle(1830)
-        assert(p.CHANNEL == "TheFishingLogTest", "should be back in the usual channel, is in " .. p.CHANNEL)
+        assert(p.CHANNEL == "TFLAnglers", "should be back in the usual channel, is in " .. p.CHANNEL)
 
         -- on a spare: named by its wire form, and the place to go may be newer than ours
         local sp = Client()
         local locked = {}
-        for i = 1, 20 do locked[i == 1 and "TheFishingLogTest" or ("TheFishingLogTest" .. i)] = true end
+        for i = 1, 20 do locked[i == 1 and "TFLAnglers" or ("TFLAnglers" .. i)] = true end
         local ws = ChannelWorld(sp, locked)
         ws.start(); ws.settle(60)
         local spare = sp.CHANNEL
@@ -769,30 +791,33 @@ test("locked behind us: a newcomer says our channel refused them; we go where th
         assert(sp.CHANNEL == spare, "another spare's refusal is not ours")
         local newer = SpareMade(0, "zy")
         sp:NotePeerRefusals("Stranger", "mh33." .. Wire(spare), newer); ws.settle(4)
-        assert(sp.CHANNEL == "TheFishingLogTest" .. newer and not ws.inside[spare], sp.CHANNEL)
-        assert(moves()[1] and moves()[1].msg == "LIVE2~1~?~MOVE~" .. Wire(spare) .. "~" .. newer, moves()[1] and moves()[1].msg or "no MOVE")
+        assert(sp.CHANNEL == "TFLAnglers" .. newer and not ws.inside[spare], sp.CHANNEL)
+        assert(moves()[1] and moves()[1].msg == "LIVE1~1~MOVE~" .. Wire(spare) .. "~" .. newer, moves()[1] and moves()[1].msg or "no MOVE")
     end)
 end)
 
-test("1.1.6's road test on a named channel goes out in the test build's envelope, and its channel code follows a move", function()
+test("1.1.6's road test on a named channel is the original's, old channels are left, and the channel code follows a move", function()
     WithChannelGlobals(function()
         local c = Client()
-        local w = ChannelWorld(c, { TheFishingLogTest = true })
+        local w = ChannelWorld(c, { TFLAnglers = true })
         w.start(); w.settle(6)
-        assert(c.CHANNEL == "TheFishingLogTest2" and c:InDiscoveryChannel(), c.CHANNEL)
+        assert(c.CHANNEL == "TFLAnglers2" and c:InDiscoveryChannel(), c.CHANNEL)
         local before = #wire
-        local id = c:PingNamedChannel("TheFishingLogTest2", "PING", "1234")
+        local id = c:PingNamedChannel("TFLAnglers2", "PING", "1234")
         local sent = wire[#wire]
-        assert(id == w.inside.TheFishingLogTest2 and #wire == before + 1, "nothing was sent")
-        assert(sent.prefix == c.PREFIX and sent.road == "CHANNEL" and sent.msg == "LIVE2~1~?~PING~1234", sent.msg)
+        assert(id == w.inside.TFLAnglers2 and #wire == before + 1, "nothing was sent")
+        assert(sent.prefix == c.PREFIX and sent.road == "CHANNEL" and sent.msg == "LIVE1~1~PING~1234", sent.msg)
         assert(c:PingNamedChannel("TFLAnglers", "PING", "1") == nil and c:PingNamedChannel("TheFishingLog", "PING", "1") == nil)
-        -- upstream leaves its earlier channel at login; the test build has none of its own to leave
-        assert(#c.OLD_CHANNELS == 0 and c:LeaveOldChannels() == 0)
+        -- at login the original's earlier channel is left, and so is the test build's own from builds 4 to 28
+        local old = "TheFishingLog" .. "Test"
+        assert(#c.OLD_CHANNELS == 2 and c.OLD_CHANNELS[1] == "TheFishingLog" and c.OLD_CHANNELS[2] == old, table.concat(c.OLD_CHANNELS, ","))
+        w.inside[old] = 9
+        assert(c:LeaveOldChannels() == 1 and w.left[#w.left] == old and w.inside.TFLAnglers2, "left " .. tostring(w.left[#w.left]))
         -- the server's word that we are in a channel must not outlive a move to another name
         c.discoveryJoin.serverIn = GetTime()
-        w.locked.TheFishingLogTest2 = true
-        c:ChannelLocked("TheFishingLogTest2", "WRONG_PASSWORD")
-        assert(c.CHANNEL == "TheFishingLogTest3" and c.discoveryJoin.serverIn == nil, "a stale 'server says you are in' would block the next join for ten minutes")
+        w.locked.TFLAnglers2 = true
+        c:ChannelLocked("TFLAnglers2", "WRONG_PASSWORD")
+        assert(c.CHANNEL == "TFLAnglers3" and c.discoveryJoin.serverIn == nil, "a stale 'server says you are in' would block the next join for ten minutes")
     end)
 end)
 
@@ -803,7 +828,7 @@ test("a copy that is in the usual channel asks nobody and suggests nothing", fun
         c.db.anglersSeen = { a = { name = "Friend", at = 10 } }
         c:Fire("TFL_LOGIN")
         w.start(); w.settle(8)
-        assert(c.CHANNEL == "TheFishingLogTest" and c:FinderChannelForWire() == "1")
+        assert(c.CHANNEL == "TFLAnglers" and c:FinderChannelForWire() == "1")
         w.whispers = {}
         c:MetPeer("Stranger"); w.settle(400)
         assert(#w.whispers == 0 and #w.said == 0 and #w.asked == 1, #w.whispers .. " whispers, " .. #w.said .. " lines")

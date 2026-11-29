@@ -5,14 +5,15 @@ local _, MF = ...
 local function Notice(self)
     local get = (C_AddOns and C_AddOns.GetAddOnMetadata) or GetAddOnMetadata
     local build = get and get(MF.ADDON, "X-Build")
-    self:Print(("|cffff8040TEST BUILD%s - not the main addon.|r It only sees anglers who run the test "
-        .. "build and keeps its own saved data. The main addon is The Fishing Log on CurseForge.")
+    self:Print(("|cffff8040TEST BUILD%s - not the main addon.|r It talks to the main addon and keeps its own "
+        .. "saved data. The main addon is The Fishing Log on CurseForge.")
         :format(build and build ~= "" and (" " .. build) or ""))
     if self.WorldLabel and self.worldKey and self.worldKey ~= "?" then
-        self:Print("You are on " .. self:WorldLabel() .. ". Records, standings and events shown are this world's only.")
+        self:Print("You are on " .. self:WorldLabel() .. ". A record goes on the boards once the addon can tell its holder "
+            .. "is here too. |cffffd100/tfl placed|r shows what is waiting.")
     else
-        -- Without a world this copy can only hear other copies that also couldn't tell.
-        self:Print("|cffff8040Couldn't tell which region and rule set this character is on,|r so nothing will sync. "
+        -- Without a world this copy cannot tell other test builds where it is, or file what it hears.
+        self:Print("|cffff8040Couldn't tell which region and rule set this character is on,|r so its boards can't be trusted. "
             .. "If you just updated, restart the game (a /reload isn't enough). If it still says this, type "
             .. "|cffffd100/tfl clientdiag|r and send the World lines to whoever gave you the test build.")
     end
@@ -59,6 +60,14 @@ end
 MF:On("TFL_LOGIN", function(self)
     if C_Timer and C_Timer.After then C_Timer.After(8, function() Notice(self) end) else Notice(self) end
 end)
+-- The channel probes below use a prefix of their own. The game only delivers an addon
+-- message to clients that registered its prefix, and the original never registers this one,
+-- so a probe on the shared channel reaches other test builds and nobody else.
+MF:On("TFL_INIT", function(self)
+    if self.TEST_PREFIX and C_ChatInfo and C_ChatInfo.RegisterAddonMessagePrefix then
+        pcall(C_ChatInfo.RegisterAddonMessagePrefix, self.TEST_PREFIX)
+    end
+end)
 
 -- Can an addon message travel over a custom chat channel on Forever? The addon assumes not
 -- (Comm.lua, CUSTOM_CHANNEL_SUPPORTED = false) and never tries. /tfl channeltest tries once:
@@ -84,13 +93,13 @@ function MF:ChannelSendTest()
         channelTest.frame = CreateFrame("Frame")
         channelTest.frame:RegisterEvent("CHAT_MSG_ADDON")
         channelTest.frame:SetScript("OnEvent", function(_, _, prefix, text, dist, _, _, _, number, name)
-            if channelTest.listen and prefix == MF.PREFIX then channelTest.listen(text, dist, number, name) end
+            if channelTest.listen and prefix == MF.TEST_PREFIX then channelTest.listen(text, dist, number, name) end
         end)
     end
     channelTest.listen = function(text, dist, number, name)
         if text == payload then heard = tostring(dist) .. ", marked as channel " .. tostring(number) .. " \"" .. tostring(name) .. "\"" end
     end
-    local ok, result = pcall(send, self.PREFIX, payload, "CHANNEL", id)
+    local ok, result = pcall(send, self.TEST_PREFIX, payload, "CHANNEL", id)
     local name
     for key, value in pairs(type(Enum) == "table" and type(Enum.SendAddonMessageResult) == "table" and Enum.SendAddonMessageResult or {}) do
         if value == result then name = key end
@@ -200,7 +209,7 @@ function MF:ChannelRateTest()
             C_Timer.After(at, function()
                 local id = JoinedNumber(self.CHANNEL) -- by name every time: the number can change
                 if not id then r.refused = r.refused + 1 return end
-                local ok, result = pcall(send, self.PREFIX, ("CHRATE~%s~%d~%d~%d"):format(nonce, index, seq, total), "CHANNEL", id)
+                local ok, result = pcall(send, self.TEST_PREFIX, ("CHRATE~%s~%d~%d~%d"):format(nonce, index, seq, total), "CHANNEL", id)
                 r.sent = r.sent + 1
                 if ok and (result == nil or result == true or result == 0) then r.ok = r.ok + 1
                 elseif ok and throttle ~= nil and result == throttle then r.throttled = r.throttled + 1
@@ -325,7 +334,7 @@ do
     if f then
         f:RegisterEvent("CHAT_MSG_ADDON")
         f:SetScript("OnEvent", function(_, _, prefix, text, dist, sender)
-            if prefix ~= MF.PREFIX or type(text) ~= "string" or dist ~= "CHANNEL" then return end
+            if prefix ~= MF.TEST_PREFIX or type(text) ~= "string" or dist ~= "CHANNEL" then return end
             local mine = MF.IsMe and type(sender) == "string" and MF:IsMe(sender)
             if text:find("^CHRATE~") then
                 -- Ours is told apart by its number, not by the sender's name.
@@ -383,6 +392,7 @@ function MF:WorldProbeLines()
     Line("key", Show(self.worldKey) .. " | sent as " .. Show(self.worldCode) .. " | " .. (self.WorldLabel and self:WorldLabel() or "?") .. " | saved data holds " .. Show(self.db and self.db.world)
         .. " | parked " .. Show(self.db and self.db.worlds and (function() local n = {} for k in pairs(self.db.worlds) do n[#n + 1] = k end table.sort(n) return table.concat(n, " ") end)() or "")
         .. " | other-world messages dropped " .. tostring(self.otherWorldsHeard or 0))
+    if self.PlacedText then Line("placed", self:PlacedText()) end
     Line("channel test heard", tostring(self.channelTestsHeard or 0) .. " from other players this session"
         .. " | last rate test heard: " .. (self.rateTestHeard and (self.rateTestHeard.n .. " of " .. tostring(self.rateTestHeard.total)) or "none"))
     Line("lock signals", "password-request event " .. (lockEvent and "exists" or "absent") .. " | seen: "
@@ -483,7 +493,7 @@ function MF:WorldProbeLines()
             .. " | regional " .. Call(CI.IsChannelRegionalForChannelID, id))
     end
     if type(GetChannelName) == "function" then
-        Channel("finder", self.CHANNEL or "TheFishingLogTest")
+        Channel("finder", self.CHANNEL or "TFLAnglers")
         Channel("1", 1)
     end
     Line("regional chat service", Call(CI.IsRegionalServiceAvailable))

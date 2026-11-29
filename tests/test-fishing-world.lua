@@ -153,7 +153,7 @@ test("with nothing to go on it changes nothing, then sorts itself out once in th
     assert(e.worldKey == "US-PvP" and TheFishingLogDB.world == "US-PvP" and TheFishingLogDB.spots == nil)
 end)
 
-test("messages carry the world, and another world's messages are dropped and counted", function()
+test("a test build that says it is on another world is dropped and counted; the original is heard", function()
     F.setTime(100); F.clear()
     Enum = { SendAddonMessageResult = { AddonMessageThrottle = 3 } } -- the earlier tests replaced the fixture's
     GetChannelName = function() return 0 end
@@ -163,31 +163,43 @@ test("messages carry the world, and another world's messages are dropped and cou
         SendAddonMessage = function(prefix, msg, road, to) wire[#wire + 1] = msg return 0 end }
     local c = F.Client("Local", false)
     assert(loadfile(source .. "Comm.lua"))("TheFishingLogTest", c)
+    assert(loadfile(source .. "Placed.lua"))("TheFishingLogTest", c)
     c.listeners.TFL_INIT[1](c)
     local pump = F.pump()
     c.worldCode = "1" -- US-PvP
     local heard = 0
     c.handlers.TESTPING = function() heard = heard + 1 end
-    local function hear(text) c:Fire("CHAT_MSG_ADDON", c.PREFIX, text, "WHISPER", "Peer") end
+    c.handlers.WHO = function() end
+    local function hear(text, who) c:Fire("CHAT_MSG_ADDON", c.PREFIX, text, "WHISPER", who or "Peer") end
 
-    hear("LIVE2~1~0~TESTPING~1") -- US-Normal
-    hear("LIVE2~1~h~TESTPING~1") -- EU-PvP
-    hear("LIVE2~1~?~TESTPING~1")
-    hear("LIVE2~1~US-PvP~TESTPING~1") -- builds 8 and 9 sent the name
-    hear("LIVE1~1~TESTPING~1") -- a build before 8
-    assert(heard == 0, "handled a message from another world")
-    assert(c.otherWorldsHeard == 4, "expected 4 counted, got " .. tostring(c.otherWorldsHeard))
-    hear("LIVE2~1~1~TESTPING~1")
-    assert(heard == 1, "did not handle a message from its own world")
-    -- a chunked message from another world is put together and then dropped
-    local body = "LIVE2~1~0~TESTPING~" .. ("x"):rep(300)
-    hear("P~7~1~2~" .. body:sub(1, 220)); hear("P~7~2~2~" .. body:sub(221))
-    assert(heard == 1 and c.otherWorldsHeard == 5)
+    hear("LIVE1~1~TESTPING~1", "Original")              -- no tag: heard
+    hear("LIVE1~1~WHO~1.1.6~!1,29,,", "Same World")      -- a test build on ours
+    hear("LIVE1~1~TESTPING~1", "Same World")
+    assert(heard == 2 and (c.otherWorldsHeard or 0) == 0, "heard " .. heard)
+    hear("LIVE1~1~WHO~1.1.6~!0,29,,", "Normal Player")   -- US-Normal says so
+    hear("LIVE1~1~TESTPING~1", "Normal Player")          -- and is not heard from then on
+    hear("LIVE1~1~WHO~1.1.6~!h,29,,", "Euro Player")     -- EU-PvP
+    assert(heard == 2, "handled a message from another world")
+    assert(c.otherWorldsHeard == 3, "expected 3 counted, got " .. tostring(c.otherWorldsHeard))
+    assert(c.db.crossWorldRoads.WHISPER == 2, "the road they reached us by is the measurement")
+    -- a chunked message from one of them is put together and then dropped
+    local body = "LIVE1~1~TESTPING~" .. ("x"):rep(300)
+    c:Fire("CHAT_MSG_ADDON", c.PREFIX, "P~7~1~2~" .. body:sub(1, 220), "WHISPER", "Normal Player")
+    c:Fire("CHAT_MSG_ADDON", c.PREFIX, "P~7~2~2~" .. body:sub(221), "WHISPER", "Normal Player")
+    assert(heard == 2 and c.otherWorldsHeard == 4)
+    -- if they come back saying they are on ours (another character of theirs would have another name, but still)
+    hear("LIVE1~1~WHO~1.1.6~!1,29,,", "Normal Player")
+    hear("LIVE1~1~TESTPING~1", "Normal Player")
+    assert(heard == 3 and c:HolderPlaced("Normal Player"))
+    -- a copy that cannot tell its own world learns nothing from a tag, and teaches nothing
+    hear("LIVE1~1~WHO~1.1.6~!?,29,,", "Lost")
+    assert(not c:HolderPlaced("Lost") and not c:SenderElsewhere("Lost"))
 
     c:Whisper("Peer", "TESTPING", "1")
+    c:Whisper("Peer", "WHO", "1.1.6")
     for _ = 1, 5 do F.advance(1); pump() end
-    assert(#wire == 1 and wire[1] == "LIVE2~1~1~TESTPING~1", tostring(wire[1]))
-    assert(c:CommunicationStatus():find("5 dropped from other worlds", 1, true), c:CommunicationStatus())
+    assert(#wire == 2 and wire[1] == "LIVE1~1~TESTPING~1" and wire[2] == "LIVE1~1~WHO~1.1.6~!1,,,", tostring(wire[1]) .. " | " .. tostring(wire[2]))
+    assert(c:CommunicationStatus():find("4 dropped from other worlds", 1, true), c:CommunicationStatus())
 end)
 
 if failures > 0 then error(failures .. " world check(s) failed") end

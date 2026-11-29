@@ -536,6 +536,7 @@ function MF.handlers.BNTY4(self, sender, kind, period, holder, encoded, side, si
     if mode ~= "heaviest" and mode ~= "top3" and mode ~= "total" and score ~= math.floor(score) then return end
     -- Handled, not stored: a sync that asked for it shouldn't ask again.
     if not self:AnglerCounts(holder) then return true end
+    if self.HolderPlaced and not self:HolderPlaced(holder) then return true end -- (test build) not placed in this world yet: Placed.lua
     local board, key = Board(self, kind, period), Identity(self, holder)
     if key == "" then return end
     local flag
