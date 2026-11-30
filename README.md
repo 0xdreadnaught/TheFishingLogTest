@@ -6,7 +6,7 @@ I use The Fishing Log and wanted to try some changes to it. This is my working c
 
 From build 29 it talks to the main addon, on the same channel and in the same message formats, so you sync with everyone who runs The Fishing Log. Builds before that only talked to each other. It keeps its own saved data, so your real log isn't touched.
 
-What it's trying to show is that realm leaderboards can be right for one region and rule set without everyone having to update first. The original can't tell a PvP angler's records from a Normal angler's. The one thing this build can tell about someone on the main addon is that an angler who is sharing with you right now is where you are. So it only puts a record on your boards once it has heard from the angler who holds it. That makes the boards fill more slowly, and you'll see fewer names than the main addon shows.
+What it's trying to show is that realm leaderboards can be right for one region and rule set without everyone having to update first. The original can't tell a PvP angler's records from a Normal angler's. The one thing this build can tell about someone on the main addon is whether an angler who is sharing with you right now is where you are, and it finds that out with `/who`. So it only puts a record on your boards once it has heard from the angler who holds it and a `/who` from your character has found them. That makes the boards fill more slowly, and you'll see fewer names than the main addon shows.
 
 ## What's different from 1.1.6
 
@@ -21,12 +21,14 @@ Everything here is on top of 1.1.6. I started from 1.1.4 and merged the original
 ### Who counts on your boards
 
 - The addon works out which region and rule set your character is on and says so at login.
-- An angler is placed on your region and rule set when the addon hears from them directly: a sync, a record, a hello, anything their copy sends you.
-- A record goes on your boards when the angler who holds it has been placed. A record someone passes on for another angler waits until that angler is heard from. Nothing is thrown away, and it shows up as soon as they are.
+- When the addon hears from an angler directly (a sync, a record, a hello, anything their copy sends you) it looks them up with `/who`. If `/who` finds that exact name from your character, they're placed on your region and rule set. I tried this by hand: `/who` found a player from a character on her rule set and didn't from a character on another.
+- The game only lets an addon send a `/who` while you're pressing a key or a mouse button, and about one every five seconds. So the checks go out one at a time as you click on the world, press the cast key or type `/tfl placed`. You won't see them: the answers stay out of your chat window and the Who panel, and a `/who` you type yourself always goes first.
+- If `/who` doesn't find someone, they stay unplaced and get looked up again if they're still talking to you half an hour later.
+- A record goes on your boards when the angler who holds it has been placed. A record someone passes on for another angler waits until that angler is placed. Nothing is thrown away, and it shows up as soon as they are.
 - Bounty scores and the XP list follow the same rule.
 - When the addon asks anglers for a sync, half of the ones it asks each time are the anglers whose records are waiting. It sends no more whispers than the original does. Someone who doesn't answer three times is left alone until you log in again.
-- Another copy of the test build also says which region and rule set it is on. If one ever says it's somewhere else, it isn't placed, and `/tfl placed` counts it. That would mean messages can cross rule sets and the rule above is wrong, so I want to know.
-- `/tfl placed` shows how many anglers are placed and how many records are waiting. `/tfl placed recheck` moves records that were already on your boards into the waiting list until their holders are heard from.
+- Another copy of the test build also says which region and rule set it is on, and one that says it's on yours is placed without a `/who`. If one ever says it's somewhere else, it isn't placed, and `/tfl placed` counts it. That would mean messages can cross rule sets, which is what the `/who` check is there for, so I want to know.
+- `/tfl placed` shows how many anglers are placed, how many are waiting for a `/who`, how the checks are going, and how many records are waiting. `/tfl placed recheck` moves records that were already on your boards into the waiting list until their holders are placed.
 - Records, standings, bounties and events are kept apart for each region and rule set and swapped when you log in somewhere else. The original keeps one pile for the whole account.
 
 ### Record sync
@@ -73,15 +75,15 @@ Restart the game. A `/reload` won't find a new addon. In the AddOns list turn on
 
 The test build starts with an empty log. To bring yours over, log out, then copy `TheFishingLog.lua` to `TheFishingLogTest.lua` in `WTF\Account\YOURACCOUNT\SavedVariables`. Do the same in each character's `SavedVariables` folder.
 
-The original keeps one pile of other people's records for your whole account. If you copy that file, the test build files all of it under the region and rule set of the first character you log in. Type `/tfl placed recheck` afterwards to take everything off the boards until the addon has heard from its holder. Or copy only the character files, which hold your own journal, bests and XP.
+The original keeps one pile of other people's records for your whole account. If you copy that file, the test build files all of it under the region and rule set of the first character you log in. Type `/tfl placed recheck` afterwards to take everything off the boards until the addon has placed its holder. Or copy only the character files, which hold your own journal, bests and XP.
 
 ## If you're testing
 
 At login the addon says which region and rule set it thinks you're on, for example "You are on Americas & Oceania, PvP". I've checked that on a PvP and a Normal character. Roleplay and Hardcore I haven't, so tell me if yours is wrong. If it says it couldn't tell, type `/tfl clientdiag` and send me the lines that start with "World".
 
-Your boards will look emptier than the main addon's. That's the point of the test: `/tfl placed` tells you how many records are waiting for their holder to be heard from. If you see a name on a board that you know is on another rule set, that's the bug I most want to hear about.
+Your boards will look emptier than the main addon's. That's the point of the test: `/tfl placed` tells you how many records are waiting for their holder to be placed. If you see a name on a board that you know is on another rule set, that's the bug I most want to hear about.
 
-If the end of the `/tfl placed` line ever says a test build on another world reached you, send me that line.
+The `/tfl placed` line is the thing to send me. The part about `/who` says how many checks went out, how many were answered and what set them off. If it says none were answered, or that it couldn't find your own character, the check isn't working on your client and I need to know. Same if the end of the line ever says a test build on another world reached you.
 
 ## For the author
 
@@ -97,7 +99,9 @@ It sends what 1.1.6 sends, with two additions. `WHO`, `HERE`, `RASK` and `RACK1`
 
 The placing is `Placed.lua`, with one line in the dispatcher, one check in `MF:MergeRecord`, one in each bounty handler and one in `MF:XPStandings`. `MF:AskKnownAnglers` gives two of its four asks to anglers whose records are waiting. The region comes from `GetCurrentRegion()` and the rule set from the `PvPRuleset`, `RPRuleset` and `HardcoreRuleset` game rules (`World.lua`). I have seen it right on a PvP and a Normal character. Roleplay and Hardcore are read from the rule names.
 
-It takes two things on trust: that a character name is unique within a region, and that an addon message can't reach you from a character on another rule set. I haven't been able to test the second. I tried placing players by the number in their GUID and it isn't the rule set, so that's gone.
+The `/who` is `C_FriendList.SendWho` with the answer read from `WHO_LIST_UPDATE`, sent from a hook on `WorldFrame`'s `OnMouseDown`, from `PostClick` on your cast buttons, and from the slash command. Nothing is sent from a timer. The first one each session is for the player's own character, to find out which way of writing a name gets an answer. It unregisters the Who panels from the event while its own answer is out and puts `SetWhoToUi` back afterwards. All of that is written from reading another addon that does the same on this client and tested against a stand-in, so the game is the only real test of it.
+
+It takes two things on trust: that a character name is unique within a region, and that `/who` only lists your own rule set. The second I've seen once. I tried placing players by the number in their GUID and it isn't the rule set, so that's gone.
 
 Record books from this build carry 20 records in 80 that belong to other anglers, and a tally is whispered with each book. Both are in the formats 1.1.6 already reads.
 

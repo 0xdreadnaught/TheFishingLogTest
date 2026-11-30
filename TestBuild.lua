@@ -10,7 +10,7 @@ local function Notice(self)
         :format(build and build ~= "" and (" " .. build) or ""))
     if self.WorldLabel and self.worldKey and self.worldKey ~= "?" then
         self:Print("You are on " .. self:WorldLabel() .. ". A record goes on the boards once the addon has heard from its holder "
-            .. "directly. |cffffd100/tfl placed|r shows what is waiting.")
+            .. "and a /who has found them here. It checks one name at a time as you click or cast. |cffffd100/tfl placed|r shows what is waiting.")
     else
         -- Without a world this copy cannot tell other test builds where it is, or file what it hears.
         self:Print("|cffff8040Couldn't tell which region and rule set this character is on,|r so its boards can't be trusted. "

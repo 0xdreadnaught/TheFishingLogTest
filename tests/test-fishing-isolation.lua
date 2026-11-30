@@ -138,6 +138,7 @@ test("WHO and HERE are the original's, plus the tag; build, channel and refusals
         c.ValidVersion = function(v) return type(v) == "string" and v:match("^%d+%.%d+%.%d+$") ~= nil end
         time = time or os.time
         assert(loadfile(source .. "Census.lua"))("TheFishingLogTest", c)
+        local W = assert(loadfile("tests/who-mock.lua"))(F); W.install()
         assert(loadfile(source .. "Placed.lua"))("TheFishingLogTest", c)
         c.worldCode = "1"
         assert(c.BuildNumber() == "12" and c:WorldTag() == "!1,12,,", c:WorldTag())
@@ -167,7 +168,9 @@ test("WHO and HERE are the original's, plus the tag; build, channel and refusals
         -- a later release of the original that adds a field of its own before our tag
         c:Fire("CHAT_MSG_ADDON", c.PREFIX, "LIVE1~1~HERE~1.1.9~3~1458~H~100~~50~1.1.2~something new~!1,31,,", "WHISPER", "Later")
         assert(versions[1] == "Original floor 1.1.2" and versions[2] == "Later floor 1.1.2", table.concat(versions, " | "))
-        assert(heard[#heard] == "Later=31" and c:HolderPlaced("Original") and c:HolderPlaced("Later"), table.concat(heard, " ")) -- heard from directly: placed, tag or no tag
+        assert(heard[#heard] == "Later=31" and not c:HolderPlaced("Original") and c:HolderPlaced("Later"), table.concat(heard, " ")) -- a test build is placed on its word
+        W.confirm(c)
+        assert(c:HolderPlaced("Original"), "the original, heard from and found by /who")
         assert((c.handlerErrors or 0) == 0, tostring(c.lastHandlerError))
     end)
     GetAddOnMetadata = meta

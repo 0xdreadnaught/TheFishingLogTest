@@ -163,6 +163,7 @@ test("a test build that says it is on another world is dropped and counted; the 
         SendAddonMessage = function(prefix, msg, road, to) wire[#wire + 1] = msg return 0 end }
     local c = F.Client("Local", false)
     assert(loadfile(source .. "Comm.lua"))("TheFishingLogTest", c)
+    local W = assert(loadfile("tests/who-mock.lua"))(F); W.install()
     assert(loadfile(source .. "Placed.lua"))("TheFishingLogTest", c)
     c.listeners.TFL_INIT[1](c)
     local pump = F.pump()
@@ -191,9 +192,11 @@ test("a test build that says it is on another world is dropped and counted; the 
     hear("LIVE1~1~WHO~1.1.6~!1,29,,", "Normal Player")
     hear("LIVE1~1~TESTPING~1", "Normal Player")
     assert(heard == 3 and c:HolderPlaced("Normal Player"))
-    -- a copy that cannot tell its own world: its tag says nothing, and it is placed like the original, for reaching us
+    -- a copy that cannot tell its own world: its tag says nothing, and it is placed the way the original is, by /who
     hear("LIVE1~1~WHO~1.1.6~!?,29,,", "Lost")
-    assert(c:HolderPlaced("Lost") and not c:SenderElsewhere("Lost") and c:HolderPlaced("Original"))
+    assert(not c:HolderPlaced("Lost") and not c:SenderElsewhere("Lost") and not c:HolderPlaced("Original"))
+    W.confirm(c)
+    assert(c:HolderPlaced("Lost") and c:HolderPlaced("Original"))
 
     c:Whisper("Peer", "TESTPING", "1")
     c:Whisper("Peer", "WHO", "1.1.6")

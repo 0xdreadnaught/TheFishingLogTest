@@ -6,6 +6,35 @@ CurseForge. This build only sees anglers who run the test build.
 Folder: TheFishingLogTest. Version line stays 1.1.4; the build number is the
 X-Build line in the toc and shows in the journal title and diagnostics.
 
+Build 33 - /who confirms an angler is on this rule set
+- Seen in game, once: /who for a player's name found her from a character on
+  her rule set (PvP). From a character on another (Normal) it listed other
+  names like hers and not her.
+- An angler the addon hears from directly is no longer placed for that alone.
+  They are put down for a check, and placed when a /who from this character
+  comes back with that exact name. Not found: left unplaced, and looked for
+  again if still talking to us half an hour later.
+- A test build that says it is on our region and rule set is still placed on
+  its word.
+- The game only lets a /who out while the player is pressing something, about
+  one in five seconds. Checks go out one at a time on a click on the world, a
+  press of the cast key, or /tfl placed. Nothing is sent from a timer.
+- The first check of a session is for this character, to learn which way of
+  writing a name /who answers to (three are tried). If none finds us, nobody
+  is checked and /tfl placed says so.
+- Answers are kept out of the chat window and the Who panel. A /who the
+  player types wins: ours steps aside. None are sent in combat or while the
+  Who panel is open. If the game reports it blocked one, that way of sending
+  is not used again that session.
+- /tfl placed shows: waiting for a /who, sent, answered and by what, found,
+  not found, no answer, and the name form in use.
+- Placed lists from builds 31 and 32 are emptied once (they were built on
+  being heard from alone). No record is touched.
+- NOT seen in game: any of the sending. The hooks, the routing of answers
+  and the name form are written from another addon's working code on this
+  client and tested against a stand-in only.
+- A /reload is enough.
+
 Build 32 - placed lists from builds 29 and 30 are emptied once
 - Anglers placed by sight or by character ID under builds 29 and 30 were
   still on the placed lists. At the first login on this build the lists are
